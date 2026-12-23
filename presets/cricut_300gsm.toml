@@ -1,0 +1,32 @@
+# Cricut preset for 300 g/m² cardstock
+# Slightly larger holes reduce blade tearing on thick cardstock; uses a separate score layer.
+
+[machine]
+name = "cricut_300gsm"
+cut_format = "svg"
+cut_color = "#FF0000"
+score_color = "#0000FF"
+engrave_color = "#000000"
+stroke_width_mm = 0.2
+
+[material]
+paper_name = "Folia Fotokarton 300 g/m²"
+paper_thickness_mm = 0.38
+score_mode = "layer"
+engrave_dashed = false
+cut_len_mm = 1.2
+gap_len_mm = 2.0
+fold_inset_mm = 1.5
+
+[fabrication]
+hole_d_mm = 1.8
+edge_margin_mm = 3.5
+flap_extra_mm = 3.0
+washer_outer_d_mm = 6.0
+washer_shape = "flower"
+
+[page]
+size = "a4"
+width_mm = 297.0
+height_mm = 210.0
+margin_mm = 10.0

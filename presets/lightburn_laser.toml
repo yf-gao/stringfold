@@ -1,0 +1,32 @@
+# Default preset: LightBurn / generic CO2 or diode laser cutter
+# Tuned for Folia Fotokarton 300 g/m² A4 cardstock + 0.19 mm PE braid
+
+[machine]
+name = "lightburn_laser"
+cut_format = "dxf"         # "dxf" (default), "svg", or "both"
+cut_color = "#FF0000"
+score_color = "#0000FF"
+engrave_color = "#000000"
+stroke_width_mm = 0.05
+
+[material]
+paper_name = "Folia Fotokarton 300 g/m²"
+paper_thickness_mm = 0.38
+score_mode = "engrave"     # "engrave" / "layer" (ENGRAVE layer) or "perforate" (dashed on CUT)
+engrave_dashed = true      # Emit real physical dashes on ENGRAVE (safe for high-power CO2 lasers)
+cut_len_mm = 1.0           # Length of each score dash (mm)
+gap_len_mm = 2.5           # Uncut paper bridge between dashes (mm)
+fold_inset_mm = 2.0        # Solid uncut margin kept at both ends of every fold line (mm)
+
+[fabrication]
+hole_d_mm = 1.2
+edge_margin_mm = 3.0
+flap_extra_mm = 3.0
+washer_outer_d_mm = 5.5
+washer_shape = "flower"    # "circle", "flower", or "star"
+
+[page]
+size = "a4"                # "a4", "letter", "a3", "50x70cm"
+width_mm = 297.0
+height_mm = 210.0
+margin_mm = 10.0
