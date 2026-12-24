@@ -1,0 +1,113 @@
+[
+  {
+    "slug": "icosahedron",
+    "title": "Icosahedron",
+    "subtitle": "20-face regular polyhedron with 2 balanced parallel string loops",
+    "tag": "Convex \u00b7 2 Loops",
+    "difficulty": "Intermediate",
+    "description": "A classic geodesic dome pattern split into two parallel pull-loops to cut friction in half. Pull both threads together and all twenty equilateral faces rise symmetrically off the sheet.",
+    "cli": "uv run stringfold build examples/icosahedron.obj --height-mm 100 --preview",
+    "defaultColorMode": "paper",
+    "heroYaw": 0.68,
+    "heroPitch": 0.34,
+    "stats": {
+      "faces": 20,
+      "isConvex": true,
+      "regions": 1,
+      "valleyFolds": 19,
+      "mountainFolds": 0,
+      "holes": 18,
+      "strings": 2,
+      "stringLengthMm": 1422,
+      "flaps": 15,
+      "washers": 3,
+      "heightMm": 100,
+      "passedVerification": true,
+      "closedHinges": 19,
+      "totalHinges": 19,
+      "fkErrMm": 0.0,
+      "meanGapMm": 0.0
+    },
+    "files": {
+      "simJson": "examples/icosahedron/sim.json",
+      "previewHtml": "examples/icosahedron/preview.html",
+      "cutDxf": "examples/icosahedron/cut.dxf",
+      "threadingSvg": "examples/icosahedron/threading.svg",
+      "paintGuideSvg": "examples/icosahedron/paint_guide.svg"
+    }
+  },
+  {
+    "slug": "cube",
+    "title": "Cube",
+    "subtitle": "6-face starter pattern driven by a single continuous pull-string",
+    "tag": "Convex \u00b7 1 Loop",
+    "difficulty": "Starter",
+    "description": "The fastest first build on any laser or craft cutter: six square panels, five fold-over edge tabs, one washer, and a single 695 mm thread loop that snaps the flat cross into a rigid 55 mm cube.",
+    "cli": "uv run stringfold build examples/cube.obj --height-mm 55 --preview",
+    "defaultColorMode": "paper",
+    "heroYaw": 0.72,
+    "heroPitch": 0.36,
+    "stats": {
+      "faces": 6,
+      "isConvex": true,
+      "regions": 1,
+      "valleyFolds": 5,
+      "mountainFolds": 0,
+      "holes": 6,
+      "strings": 1,
+      "stringLengthMm": 695,
+      "flaps": 5,
+      "washers": 1,
+      "heightMm": 55,
+      "passedVerification": true,
+      "closedHinges": 5,
+      "totalHinges": 5,
+      "fkErrMm": 0.0,
+      "meanGapMm": 0.0
+    },
+    "files": {
+      "simJson": "examples/cube/sim.json",
+      "previewHtml": "examples/cube/preview.html",
+      "cutDxf": "examples/cube/cut.dxf",
+      "threadingSvg": "examples/cube/threading.svg",
+      "paintGuideSvg": "examples/cube/paint_guide.svg"
+    }
+  },
+  {
+    "slug": "little-dog",
+    "title": "Little Dog",
+    "subtitle": "98-face non-convex sculpture on a single connected cardstock sheet",
+    "tag": "Non-Convex \u00b7 Multi-Region",
+    "difficulty": "Showcase",
+    "description": "Demonstrates stringfold's non-convex decomposition pipeline: automatically segments concave regions with both valley and mountain creases while keeping all 98 panels connected on one sheet.",
+    "cli": "uv run stringfold build examples/little-dog.stl --no-convex-hull --target-faces 100 --height-mm 100 --preview",
+    "defaultColorMode": "region",
+    "heroYaw": 0.58,
+    "heroPitch": 0.26,
+    "stats": {
+      "faces": 98,
+      "isConvex": false,
+      "regions": 13,
+      "valleyFolds": 83,
+      "mountainFolds": 14,
+      "holes": 104,
+      "strings": 31,
+      "stringLengthMm": 6926,
+      "flaps": 38,
+      "washers": 66,
+      "heightMm": 100,
+      "passedVerification": true,
+      "closedHinges": 97,
+      "totalHinges": 97,
+      "fkErrMm": 0.0766,
+      "meanGapMm": 0.04
+    },
+    "files": {
+      "simJson": "examples/little-dog/sim.json",
+      "previewHtml": "examples/little-dog/preview.html",
+      "cutDxf": "examples/little-dog/cut.dxf",
+      "threadingSvg": "examples/little-dog/threading.svg",
+      "paintGuideSvg": "examples/little-dog/paint_guide.svg"
+    }
+  }
+]

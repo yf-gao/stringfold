@@ -1,0 +1,672 @@
+---
+import examples from '../data/examples.json';
+import '../styles/landing.css';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const withBase = (p: string) => `${base}/${p.replace(/^\//, '')}`;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>stringfold — Pull-Up Paper Patterns from 3D Meshes</title>
+    <meta
+      name="description"
+      content="Turn 3D models into flat paper patterns for laser & craft cutters, with a step-by-step threading guide and live 3D folding preview."
+    />
+    <link rel="icon" type="image/svg+xml" href={withBase('favicon.svg')} />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <!-- Top Studio Header -->
+    <header class="site-nav">
+      <a class="brand" href={withBase('')}>
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 32 32" fill="none">
+            <path
+              d="M16 4L27 10.5V21.5L16 28L5 21.5V10.5L16 4Z"
+              stroke="#38bdf8"
+              stroke-width="2.2"
+              stroke-linejoin="round"
+            />
+            <path d="M16 4V16L27 10.5M16 16L5 10.5M16 16V28" stroke="#94a3b8" stroke-width="1.6" />
+            <circle cx="16" cy="16" r="3" fill="#f472b6" />
+          </svg>
+        </span>
+        <span>stringfold</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#examples">Examples</a>
+        <a href="#pipeline">Outputs</a>
+        <a href="#quickstart">Quickstart</a>
+        <a href={withBase('docs/getting-started/')}>Docs</a>
+        <a
+          class="nav-cta"
+          href="https://github.com/yf-gao/stringfold"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          GitHub ↗
+        </a>
+      </nav>
+    </header>
+
+    <!-- Threlte x Zdog Sticky Scroll-to-Pull 3D Hero -->
+    <section class="hero-runway" id="hero-runway">
+      <div class="hero-sticky">
+        <canvas
+          id="hero-canvas"
+          class="hero-canvas"
+          aria-label="Interactive 3D pull-up papercraft viewer"
+        ></canvas>
+        <div class="hero-vignette"></div>
+
+        <div class="drag-hint">Scroll to pull up · Drag 3D model to orbit</div>
+
+        <div class="hero-overlay">
+          <div class="hero-story">
+            <!-- Beat 0: Flat Net -->
+            <div class="story-beat active" data-beat="0">
+              <div class="eyebrow"><span class="dot"></span> Open-Source Pull-Up Papercraft</div>
+              <h1 class="hero-title">Pull the strings.<br />Fold a 3D sculpture.</h1>
+              <p class="hero-desc">
+                Turn 3D models into flat paper patterns for laser &amp; craft cutters, with a
+                step-by-step threading guide and live 3D folding preview.
+              </p>
+              <div class="btn-row">
+                <a class="btn btn-primary" href={withBase('docs/getting-started/')}>
+                  Get Started →
+                </a>
+                <a class="btn" href="#examples">Explore Examples</a>
+              </div>
+              <div class="scroll-cue">
+                <span class="wheel" aria-hidden="true"></span>
+                <span>Scroll down to pull the strings</span>
+              </div>
+            </div>
+
+            <!-- Beat 1: Routing -->
+            <div class="story-beat" data-beat="1">
+              <div class="eyebrow"><span class="dot"></span> Step 01 · Smart Threading</div>
+              <h2 class="beat-title">Split into parallel loops for an effortless pull.</h2>
+              <p class="hero-desc">
+                Inspired by MIT's <em>PullupStructs</em> (TEI '23), <code>stringfold</code> places
+                every hole automatically and splits long paths into parallel loops so thick
+                cardstock folds smoothly without snagging.
+              </p>
+            </div>
+
+            <!-- Beat 2: Fabrication -->
+            <div class="story-beat" data-beat="2">
+              <div class="eyebrow"><span class="dot"></span> Step 02 · Built for Real Paper</div>
+              <h2 class="beat-title">Ready for laser &amp; craft cutters.</h2>
+              <p class="hero-desc">
+                Exports clean <code>CUT</code> and dashed <code>ENGRAVE</code> layers, fold-over
+                edge tabs and washers so thin thread never tears the holes, plus a 1:1 mirrored
+                guide for hand-painting.
+              </p>
+            </div>
+
+            <!-- Beat 3: Verified -->
+            <div class="story-beat" data-beat="3">
+              <div class="eyebrow"><span class="dot"></span> Step 03 · Preview Before Cutting</div>
+              <h2 class="beat-title">Test the pull before cutting a single sheet.</h2>
+              <p class="hero-desc">
+                Every build includes an interactive 3D folding simulation that checks whether every
+                crease closes cleanly with zero overlaps—before you ever send a sheet to the cutter.
+              </p>
+              <div class="beat-metrics">
+                <div class="beat-metric">
+                  <strong id="hero-m-hinges">19 / 19</strong>
+                  <span>Hinges closed</span>
+                </div>
+                <div class="beat-metric">
+                  <strong id="hero-m-err">0.000 mm</strong>
+                  <span>Closure error</span>
+                </div>
+                <div class="beat-metric">
+                  <strong id="hero-m-strings">2 loops</strong>
+                  <span>Parallel strings</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Floating Studio Control Dock -->
+          <div class="hero-dock">
+            <div class="dock-group" role="tablist" aria-label="Choose 3D model">
+              {
+                examples.map((ex, idx) => (
+                  <button
+                    type="button"
+                    class:list={['pill-btn', idx === 0 && 'active']}
+                    data-hero-model={ex.slug}
+                  >
+                    {ex.title}
+                  </button>
+                ))
+              }
+            </div>
+
+            <div class="pull-control">
+              <button type="button" class="pill-btn" id="hero-play-btn">Play</button>
+              <input
+                id="hero-slider"
+                class="pull-slider"
+                type="range"
+                min="0"
+                max="1"
+                step="0.002"
+                value="0"
+                aria-label="Pull string progress"
+              />
+              <span class="pull-label" id="hero-pull-label">PULL 0%</span>
+            </div>
+
+            <div class="dock-group">
+              <button type="button" class="pill-btn" id="hero-color-btn">Paper</button>
+              <a
+                id="hero-full-sim"
+                class="pill-btn"
+                href={withBase(examples[0].files.previewHtml)}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Full Sim ↗
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Examples Showcase -->
+    <section class="section" id="examples">
+      <div class="section-header">
+        <div class="eyebrow"><span class="dot"></span> Interactive Gallery</div>
+        <h2>Explore pull-up examples</h2>
+        <p>
+          Drag any 3D model to spin, scrub the pull-string slider, or switch tabs to inspect the
+          generated 2D threading diagram and exterior paint guide. Every example ships with
+          ready-to-cut DXF &amp; SVG files.
+        </p>
+      </div>
+
+      <div class="examples-grid">
+        {
+          examples.map((ex) => (
+            <article class="example-card" data-example-card={ex.slug}>
+              <div class="card-stage">
+                <div class="stage-tabs" role="tablist">
+                  <button type="button" class="stage-tab active" data-tab="3d">
+                    3D Pull-Up
+                  </button>
+                  <button type="button" class="stage-tab" data-tab="threading">
+                    Threading
+                  </button>
+                  {ex.files.paintGuideSvg && (
+                    <button type="button" class="stage-tab" data-tab="paint">
+                      Paint Guide
+                    </button>
+                  )}
+                </div>
+
+                <div class="card-view active" data-view="3d">
+                  <canvas
+                    class="card-canvas"
+                    data-card-canvas={ex.slug}
+                    aria-label={`${ex.title} 3D pull-up preview`}
+                  />
+                  <div class="card-scrubber">
+                    <button type="button" class="card-play" data-card-play={ex.slug}>
+                      Play
+                    </button>
+                    <input
+                      type="range"
+                      class="pull-slider"
+                      min="0"
+                      max="1"
+                      step="0.005"
+                      value="0.72"
+                      data-card-slider={ex.slug}
+                      aria-label={`Fold ${ex.title}`}
+                    />
+                  </div>
+                </div>
+
+                <div class="card-view" data-view="threading">
+                  <div class="svg-frame">
+                    <img
+                      src={withBase(ex.files.threadingSvg)}
+                      alt={`${ex.title} threading guide SVG`}
+                      loading="lazy"
+                    />
+                  </div>
+                </div>
+
+                {ex.files.paintGuideSvg && (
+                  <div class="card-view" data-view="paint">
+                    <div class="svg-frame">
+                      <img
+                        src={withBase(ex.files.paintGuideSvg)}
+                        alt={`${ex.title} exterior paint guide SVG`}
+                        loading="lazy"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div class="card-body">
+                <div class="card-top">
+                  <div>
+                    <h3 class="card-title">{ex.title}</h3>
+                    <div class="card-tag">{ex.tag}</div>
+                  </div>
+                  {ex.stats.passedVerification && (
+                    <span class="verified-badge">VERIFIED PASS</span>
+                  )}
+                </div>
+
+                <p class="card-desc">{ex.description}</p>
+
+                <div class="stats-grid">
+                  <div class="stat-box">
+                    <strong>{ex.stats.faces}</strong>
+                    <span>Faces</span>
+                  </div>
+                  <div class="stat-box">
+                    <strong>{ex.stats.strings}</strong>
+                    <span>Loops</span>
+                  </div>
+                  <div class="stat-box">
+                    <strong>{ex.stats.stringLengthMm}</strong>
+                    <span>mm Thread</span>
+                  </div>
+                  <div class="stat-box">
+                    <strong>
+                      {ex.stats.flaps}/{ex.stats.washers}
+                    </strong>
+                    <span>Flap/Wash</span>
+                  </div>
+                </div>
+
+                <div class="cli-box">
+                  <code>{ex.cli}</code>
+                  <button type="button" class="copy-btn" data-copy={ex.cli}>
+                    Copy
+                  </button>
+                </div>
+
+                <div class="card-actions">
+                  <a
+                    class="action-link primary"
+                    href={withBase(ex.files.previewHtml)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Full 3D Simulator ↗
+                  </a>
+                  <a class="action-link" href={withBase(ex.files.cutDxf)} download={`${ex.slug}_cut.dxf`}>
+                    Cut DXF ↓
+                  </a>
+                  <a
+                    class="action-link"
+                    href={withBase(ex.files.threadingSvg)}
+                    download={`${ex.slug}_threading.svg`}
+                  >
+                    Threading SVG ↓
+                  </a>
+                </div>
+              </div>
+            </article>
+          ))
+        }
+      </div>
+    </section>
+
+    <!-- 4-Artifact Pipeline -->
+    <section class="section" id="pipeline">
+      <div class="section-header">
+        <div class="eyebrow"><span class="dot"></span> Fabrication Outputs</div>
+        <h2>One command, four maker-ready artifacts</h2>
+        <p>
+          Tuned out of the box for 300 g/m² cardstock and thin braided line, with presets for laser
+          &amp; craft cutters.
+        </p>
+      </div>
+
+      <div class="bento-grid">
+        <div class="bento-card">
+          <span class="bento-badge">*_cut.dxf / .svg</span>
+          <h3>Clean Laser &amp; Craft Layers</h3>
+          <p>
+            Millimeter R2010 DXF with red <code>CUT</code> boundaries, holes, fold-over tabs, and
+            washers plus blue dashed <code>ENGRAVE</code> fold creases inset from every corner.
+          </p>
+        </div>
+
+        <div class="bento-card">
+          <span class="bento-badge">*_threading.svg</span>
+          <h3>Color-Coded Threading Map</h3>
+          <p>
+            Numbered holes, directional stitch arrows, front/back entry indicators, and exact
+            cut-length estimates for every parallel string loop.
+          </p>
+        </div>
+
+        <div class="bento-card">
+          <span class="bento-badge">*_paint_guide.svg</span>
+          <h3>Mirrored Paint &amp; Trace Guide</h3>
+          <p>
+            1:1 horizontally mirrored exterior-side-up A4 sheet with 3D orientation labels and hole
+            keep-out halos so hand-painted faces align flawlessly.
+          </p>
+        </div>
+
+        <div class="bento-card">
+          <span class="bento-badge">*_preview.html</span>
+          <h3>Interactive 3D Preview</h3>
+          <p>
+            Standalone browser simulator that checks crease closure, seam gaps, pull-in per loop,
+            and overlaps before you cut a sheet.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Quickstart Band -->
+    <section class="section" id="quickstart">
+      <div class="quickstart-band">
+        <div>
+          <div class="eyebrow"><span class="dot"></span> Python 3.11+ · MIT License</div>
+          <h2 style="margin:0 0 12px;font-size:clamp(1.6rem,2.8vw,2.2rem);letter-spacing:-0.03em;">
+            Build your first pull-up sculpture in 60 seconds
+          </h2>
+          <p style="margin:0 0 22px;color:var(--text-muted);line-height:1.65;">
+            Install with <code>uv</code>, generate the built-in example meshes, and export cut DXF,
+            threading SVG, and an interactive 3D preview in one command.
+          </p>
+          <div class="btn-row">
+            <a class="btn btn-primary" href={withBase('docs/getting-started/')}>Read Quickstart →</a>
+            <a class="btn" href={withBase('docs/presets/')}>Machine Presets</a>
+          </div>
+        </div>
+
+        <div class="terminal">
+          <pre><code><span class="cm"># Clone &amp; install with uv</span>
+<span class="cmd">git clone</span> https://github.com/yf-gao/stringfold.git
+<span class="cmd">cd</span> stringfold &amp;&amp; <span class="cmd">uv sync</span>
+
+<span class="cm"># Generate built-in example meshes</span>
+<span class="cmd">uv run stringfold</span> init-examples
+
+<span class="cm"># Build DXF + threading guide + 3D pull-up preview</span>
+<span class="cmd">uv run stringfold</span> build examples/icosahedron.obj --height-mm 100 --preview</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <div>
+          <strong>stringfold</strong> · MIT License · Inspired by
+          <a href="https://arxiv.org/abs/2212.09846" target="_blank" rel="noopener noreferrer">
+            PullupStructs (MIT, TEI '23)
+          </a>
+        </div>
+        <div style="display:flex;gap:18px;">
+          <a href={withBase('docs/getting-started/')}>Documentation</a>
+          <a href={withBase('docs/cli/')}>CLI Reference</a>
+          <a href="https://github.com/yf-gao/stringfold" target="_blank" rel="noopener noreferrer">
+            GitHub
+          </a>
+        </div>
+      </div>
+    </footer>
+
+    <script
+      id="examples-meta"
+      type="application/json"
+      set:html={JSON.stringify({ base, examples })}
+    />
+
+    <script>
+      import { PullupViewer, type SimData } from '../scripts/pullup-viewer';
+
+      interface ExampleMeta {
+        slug: string;
+        title: string;
+        defaultColorMode: 'paper' | 'region';
+        heroYaw: number;
+        heroPitch: number;
+        stats: {
+          closedHinges: number;
+          totalHinges: number;
+          fkErrMm: number;
+          strings: number;
+        };
+        files: {
+          simJson: string;
+          previewHtml: string;
+        };
+      }
+
+      const payloadEl = document.getElementById('examples-meta');
+      const { base, examples } = JSON.parse(payloadEl?.textContent || '{}') as {
+        base: string;
+        examples: ExampleMeta[];
+      };
+      const withBase = (p: string) => `${base}/${p.replace(/^\//, '')}`;
+
+      const simCache = new Map<string, Promise<SimData>>();
+      function loadSim(meta: ExampleMeta): Promise<SimData> {
+        let p = simCache.get(meta.slug);
+        if (!p) {
+          p = fetch(withBase(meta.files.simJson)).then((r) => {
+            if (!r.ok) throw new Error(`Failed to load ${meta.files.simJson}`);
+            return r.json();
+          });
+          simCache.set(meta.slug, p);
+        }
+        return p;
+      }
+
+      // ---- 1. Sticky Scroll-to-Pull Hero ----
+      const runway = document.getElementById('hero-runway') as HTMLElement;
+      const heroCanvas = document.getElementById('hero-canvas') as HTMLCanvasElement;
+      const heroSlider = document.getElementById('hero-slider') as HTMLInputElement;
+      const heroPullLabel = document.getElementById('hero-pull-label') as HTMLElement;
+      const heroPlayBtn = document.getElementById('hero-play-btn') as HTMLButtonElement;
+      const heroColorBtn = document.getElementById('hero-color-btn') as HTMLButtonElement;
+      const heroFullSim = document.getElementById('hero-full-sim') as HTMLAnchorElement;
+      const beats = Array.from(document.querySelectorAll<HTMLElement>('.story-beat'));
+      const modelBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-hero-model]'));
+      const mHinges = document.getElementById('hero-m-hinges')!;
+      const mErr = document.getElementById('hero-m-err')!;
+      const mStrings = document.getElementById('hero-m-strings')!;
+
+      let manualOverride = false;
+      let activeMeta = examples[0];
+
+      function updateStoryBeat(t: number) {
+        const idx = t < 0.24 ? 0 : t < 0.56 ? 1 : t < 0.84 ? 2 : 3;
+        beats.forEach((b, i) => b.classList.toggle('active', i === idx));
+      }
+
+      const heroViewer = new PullupViewer(heroCanvas, {
+        initialT: 0,
+        yaw: activeMeta.heroYaw,
+        pitch: activeMeta.heroPitch,
+        colorMode: activeMeta.defaultColorMode,
+        cameraSweep: true,
+        autoSpin: 0.08,
+        showGrid: true,
+        onFrame: ({ t, pulledMm }) => {
+          const pct = Math.round(t * 100);
+          heroPullLabel.textContent =
+            pulledMm > 1 ? `PULL ${pct}% · -${Math.round(pulledMm)}mm` : `PULL ${pct}%`;
+          if (document.activeElement !== heroSlider) {
+            heroSlider.value = t.toFixed(3);
+          }
+          heroPlayBtn.textContent = heroViewer.playing ? 'Pause' : 'Play';
+          updateStoryBeat(t);
+        },
+      });
+
+      function updateHeroMetaUI(meta: ExampleMeta) {
+        mHinges.textContent = `${meta.stats.closedHinges} / ${meta.stats.totalHinges}`;
+        mErr.textContent = `${meta.stats.fkErrMm.toFixed(3)} mm`;
+        mStrings.textContent = `${meta.stats.strings} ${meta.stats.strings === 1 ? 'loop' : 'loops'}`;
+        heroFullSim.href = withBase(meta.files.previewHtml);
+        heroColorBtn.textContent = heroViewer.colorMode === 'region' ? 'Regions' : 'Paper';
+      }
+
+      async function selectHeroModel(slug: string) {
+        const meta = examples.find((e) => e.slug === slug);
+        if (!meta) return;
+        activeMeta = meta;
+        modelBtns.forEach((b) => b.classList.toggle('active', b.dataset.heroModel === slug));
+        const sim = await loadSim(meta);
+        heroViewer.setData(sim, {
+          yaw: meta.heroYaw,
+          pitch: meta.heroPitch,
+          colorMode: meta.defaultColorMode,
+        });
+        updateHeroMetaUI(meta);
+      }
+
+      function computeScrollProgress(): number {
+        const rect = runway.getBoundingClientRect();
+        const scrollable = Math.max(1, runway.offsetHeight - window.innerHeight);
+        return Math.max(0, Math.min(1, -rect.top / scrollable));
+      }
+
+      let lastScrollY = window.scrollY;
+      window.addEventListener(
+        'scroll',
+        () => {
+          if (Math.abs(window.scrollY - lastScrollY) > 2) {
+            manualOverride = false;
+            heroViewer.playing = false;
+            lastScrollY = window.scrollY;
+          }
+          if (!manualOverride) {
+            heroViewer.setTargetT(computeScrollProgress());
+          }
+        },
+        { passive: true }
+      );
+
+      heroSlider.addEventListener('input', () => {
+        manualOverride = true;
+        heroViewer.playing = false;
+        heroViewer.setTargetT(parseFloat(heroSlider.value));
+      });
+
+      heroPlayBtn.addEventListener('click', () => {
+        manualOverride = true;
+        const playing = heroViewer.togglePlay();
+        heroPlayBtn.textContent = playing ? 'Pause' : 'Play';
+      });
+
+      heroColorBtn.addEventListener('click', () => {
+        const next = heroViewer.colorMode === 'paper' ? 'region' : 'paper';
+        heroViewer.setColorMode(next);
+        heroColorBtn.textContent = next === 'region' ? 'Regions' : 'Paper';
+      });
+
+      modelBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (btn.dataset.heroModel) selectHeroModel(btn.dataset.heroModel);
+        });
+      });
+
+      selectHeroModel(activeMeta.slug).then(() => {
+        heroViewer.setTargetT(computeScrollProgress(), true);
+      });
+
+      // ---- 2. Example Showcase Cards ----
+      for (const meta of examples) {
+        const card = document.querySelector<HTMLElement>(`[data-example-card="${meta.slug}"]`);
+        if (!card) continue;
+
+        const canvas = card.querySelector<HTMLCanvasElement>(`[data-card-canvas="${meta.slug}"]`);
+        const slider = card.querySelector<HTMLInputElement>(`[data-card-slider="${meta.slug}"]`);
+        const playBtn = card.querySelector<HTMLButtonElement>(`[data-card-play="${meta.slug}"]`);
+
+        if (canvas && slider && playBtn) {
+          const viewer = new PullupViewer(canvas, {
+            initialT: 0.72,
+            yaw: meta.heroYaw,
+            pitch: meta.heroPitch,
+            colorMode: meta.defaultColorMode,
+            cameraSweep: false,
+            autoSpin: 0.22,
+            showGrid: false,
+            onFrame: ({ t }) => {
+              if (document.activeElement !== slider) {
+                slider.value = t.toFixed(3);
+              }
+              playBtn.textContent = viewer.playing ? 'Pause' : 'Play';
+            },
+          });
+
+          loadSim(meta).then((sim) => {
+            viewer.setData(sim, {
+              yaw: meta.heroYaw,
+              pitch: meta.heroPitch,
+              colorMode: meta.defaultColorMode,
+            });
+          });
+
+          slider.addEventListener('input', () => {
+            viewer.playing = false;
+            viewer.setTargetT(parseFloat(slider.value));
+          });
+
+          playBtn.addEventListener('click', () => {
+            const p = viewer.togglePlay();
+            playBtn.textContent = p ? 'Pause' : 'Play';
+          });
+        }
+
+        // Card stage view tabs (3D / Threading / Paint Guide)
+        const tabs = Array.from(card.querySelectorAll<HTMLButtonElement>('.stage-tab'));
+        const views = Array.from(card.querySelectorAll<HTMLElement>('.card-view'));
+        tabs.forEach((tab) => {
+          tab.addEventListener('click', () => {
+            const target = tab.dataset.tab;
+            tabs.forEach((t) => t.classList.toggle('active', t === tab));
+            views.forEach((v) => v.classList.toggle('active', v.dataset.view === target));
+          });
+        });
+      }
+
+      // ---- 3. Copy CLI Buttons ----
+      document.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const text = btn.dataset.copy || '';
+          try {
+            await navigator.clipboard.writeText(text);
+            const prev = btn.textContent;
+            btn.textContent = 'Copied';
+            setTimeout(() => {
+              btn.textContent = prev;
+            }, 1400);
+          } catch {
+            // Fallback ignored
+          }
+        });
+      });
+    </script>
+  </body>
+</html>

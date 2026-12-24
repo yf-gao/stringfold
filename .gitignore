@@ -11,6 +11,11 @@ build/
 # Generated outputs
 out/
 
+# Website build artifacts
+website/node_modules/
+website/dist/
+website/.astro/
+
 # OS / Editor
 .DS_Store
 .vscode/
