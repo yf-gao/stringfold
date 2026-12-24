@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import heapq
+import math
 from collections import defaultdict
 from pathlib import Path
 
@@ -10,6 +12,7 @@ import networkx as nx
 import numpy as np
 import shapely
 import trimesh
+from scipy.spatial import cKDTree
 from shapely.geometry import Polygon as ShapelyPolygon
 
 from stringfold.schema import MeshDiagnostics, PolyMesh
@@ -203,22 +206,657 @@ def _simplify_convex(
     return best_hull
 
 
+def _simplify_manifold_qem(
+    mesh: trimesh.Trimesh,
+    target_faces: int,
+) -> trimesh.Trimesh:
+    """Topology-preserving QEM edge collapse that strictly enforces closed 2-manifoldness.
+
+    Uses the exact link condition (|N(u) ∩ N(v)| == 2) and normal-inversion rejection so
+    non-convex meshes stay watertight and genus-preserving at any target face count.
+    """
+    verts = np.asarray(mesh.vertices, dtype=float).copy()
+    faces_arr = np.asarray(mesh.faces, dtype=int)
+    n_v = len(verts)
+    n_f = len(faces_arr)
+    if n_f <= target_faces:
+        return mesh.copy()
+
+    active_f = [True] * n_f
+    faces = [list(map(int, f)) for f in faces_arr]
+    v_faces: list[set[int]] = [set() for _ in range(n_v)]
+    v_adj: list[set[int]] = [set() for _ in range(n_v)]
+    active_v = [True] * n_v
+    v_ver = [0] * n_v
+
+    for fi, (a, b, c) in enumerate(faces):
+        v_faces[a].add(fi)
+        v_faces[b].add(fi)
+        v_faces[c].add(fi)
+        v_adj[a].update((b, c))
+        v_adj[b].update((a, c))
+        v_adj[c].update((a, b))
+
+    # Feature-preserving quadrics: weight sharp convex tips (ears, snout, tail, paws) using
+    # Gaussian angle defect (2*pi - angle_sum) so iconic silhouette features survive decimation.
+    ang_sum = np.zeros(n_v, dtype=float)
+    f_normals = np.zeros((n_f, 3), dtype=float)
+    f_areas = np.zeros(n_f, dtype=float)
+    for fi, (a, b, c) in enumerate(faces):
+        p0, p1, p2 = verts[a], verts[b], verts[c]
+        n = np.cross(p1 - p0, p2 - p0)
+        nl = float(np.linalg.norm(n))
+        if nl < 1e-12:
+            continue
+        f_areas[fi] = 0.5 * nl
+        f_normals[fi] = n / nl
+        pts_tri = (p0, p1, p2)
+        ids_tri = (a, b, c)
+        for k in range(3):
+            e1 = pts_tri[(k - 1) % 3] - pts_tri[k]
+            e2 = pts_tri[(k + 1) % 3] - pts_tri[k]
+            d1 = float(np.linalg.norm(e1))
+            d2 = float(np.linalg.norm(e2))
+            if d1 > 1e-12 and d2 > 1e-12:
+                ang_sum[ids_tri[k]] += math.acos(
+                    float(np.clip(np.dot(e1, e2) / (d1 * d2), -1.0, 1.0))
+                )
+
+    angle_defect = np.maximum(0.0, 2.0 * np.pi - ang_sum)
+    v_feat = 1.0 + 12.0 * (angle_defect**2)
+
+    quadrics = np.zeros((n_v, 4, 4), dtype=float)
+    for fi, (a, b, c) in enumerate(faces):
+        n = f_normals[fi]
+        if float(np.linalg.norm(n)) < 0.5:
+            continue
+        d = -float(np.dot(n, verts[a]))
+        plane = np.array([n[0], n[1], n[2], d], dtype=float)
+        kp = np.outer(plane, plane)
+        w_base = max(float(f_areas[fi]), 1e-4)
+        for vid in (a, b, c):
+            quadrics[vid] += (w_base + 2.0 * float(v_feat[vid])) * kp
+
+    def eval_collapse(u: int, v: int) -> tuple[float, np.ndarray]:
+        qsum = quadrics[u] + quadrics[v]
+        mat_a = qsum[:3, :3]
+        vec_b = -qsum[:3, 3]
+        cands: list[np.ndarray] = []
+        try:
+            if abs(float(np.linalg.det(mat_a))) > 1e-10:
+                x_opt = np.linalg.solve(mat_a, vec_b)
+                mid = 0.5 * (verts[u] + verts[v])
+                elen = float(np.linalg.norm(verts[v] - verts[u]))
+                if float(np.linalg.norm(x_opt - mid)) <= max(elen * 1.5, 1e-6):
+                    cands.append(x_opt)
+        except np.linalg.LinAlgError:
+            pass
+        cands.extend([0.5 * (verts[u] + verts[v]), verts[u], verts[v]])
+        best_cost = float("inf")
+        best_pos = verts[u]
+        for pos in cands:
+            h = np.array([pos[0], pos[1], pos[2], 1.0], dtype=float)
+            cost = max(0.0, float(h @ qsum @ h))
+            if cost < best_cost:
+                best_cost = cost
+                best_pos = pos
+        return best_cost, best_pos
+
+    heap: list[tuple[float, int, int, int, int, float, float, float]] = []
+    for u in range(n_v):
+        for v in v_adj[u]:
+            if u < v:
+                cost, pos = eval_collapse(u, v)
+                heapq.heappush(
+                    heap,
+                    (
+                        cost,
+                        u,
+                        v,
+                        v_ver[u],
+                        v_ver[v],
+                        float(pos[0]),
+                        float(pos[1]),
+                        float(pos[2]),
+                    ),
+                )
+
+    cur_faces = n_f
+    cur_verts = n_v
+    while cur_faces > target_faces and cur_verts > 4 and heap:
+        _, u, v, vu, vv, px, py, pz = heapq.heappop(heap)
+        if not active_v[u] or not active_v[v] or v_ver[u] != vu or v_ver[v] != vv:
+            continue
+        if v not in v_adj[u]:
+            continue
+        common = v_adj[u] & v_adj[v]
+        if len(common) != 2:
+            continue
+        if any(len(v_adj[w]) <= 3 for w in common):
+            continue
+        shared_fs = v_faces[u] & v_faces[v]
+        if len(shared_fs) != 2:
+            continue
+
+        new_pos = np.array([px, py, pz], dtype=float)
+        ok = True
+        inc_fs = (v_faces[u] | v_faces[v]) - shared_fs
+        for fi in inc_fs:
+            a, b, c = faces[fi]
+            pa = new_pos if a in (u, v) else verts[a]
+            pb = new_pos if b in (u, v) else verts[b]
+            pc = new_pos if c in (u, v) else verts[c]
+            nn = np.cross(pb - pa, pc - pa)
+            nl = float(np.linalg.norm(nn))
+            if nl < 1e-10:
+                ok = False
+                break
+            nn /= nl
+            if float(np.dot(nn, f_normals[fi])) < 0.2:
+                ok = False
+                break
+        if not ok:
+            continue
+
+        verts[u] = new_pos
+        quadrics[u] = quadrics[u] + quadrics[v]
+        active_v[v] = False
+        cur_verts -= 1
+        for fi in shared_fs:
+            active_f[fi] = False
+            cur_faces -= 1
+            for w in faces[fi]:
+                v_faces[w].discard(fi)
+
+        for fi in list(v_faces[v]):
+            if not active_f[fi]:
+                continue
+            f = faces[fi]
+            for idx in range(3):
+                if f[idx] == v:
+                    f[idx] = u
+            v_faces[u].add(fi)
+        v_faces[v].clear()
+
+        for fi in v_faces[u]:
+            a, b, c = faces[fi]
+            nn = np.cross(verts[b] - verts[a], verts[c] - verts[a])
+            f_normals[fi] = nn / max(float(np.linalg.norm(nn)), 1e-12)
+
+        for nb in list(v_adj[v]):
+            v_adj[nb].discard(v)
+            if nb != u:
+                v_adj[nb].add(u)
+                v_adj[u].add(nb)
+        v_adj[u].discard(v)
+        v_adj[u].discard(u)
+        v_adj[v].clear()
+
+        v_ver[u] += 1
+        affected = v_adj[u] | {u}
+        for w in affected:
+            if w != u:
+                v_ver[w] += 1
+        pushed: set[tuple[int, int]] = set()
+        for w in affected:
+            for nb in v_adj[w]:
+                ek = (min(w, nb), max(w, nb))
+                if ek in pushed:
+                    continue
+                pushed.add(ek)
+                c_new, p_new = eval_collapse(ek[0], ek[1])
+                heapq.heappush(
+                    heap,
+                    (
+                        c_new,
+                        ek[0],
+                        ek[1],
+                        v_ver[ek[0]],
+                        v_ver[ek[1]],
+                        float(p_new[0]),
+                        float(p_new[1]),
+                        float(p_new[2]),
+                    ),
+                )
+
+    kept_faces = [faces[i] for i in range(n_f) if active_f[i]]
+    out = trimesh.Trimesh(vertices=verts, faces=kept_faces, process=True)
+    out.remove_unreferenced_vertices()
+    trimesh.repair.fix_winding(out)
+    if out.is_watertight:
+        trimesh.repair.fix_inversion(out)
+    return out
+
+
+def _detect_symmetry_axis(mesh: trimesh.Trimesh) -> int | None:
+    """Return mirror-symmetry axis (0=X, 1=Y, 2=Z) if the mesh is bilaterally symmetric."""
+    verts = np.asarray(mesh.vertices, dtype=float)
+    if len(verts) < 12:
+        return None
+    ctr = 0.5 * (verts.min(axis=0) + verts.max(axis=0))
+    centered = verts - ctr
+    diag = float(np.linalg.norm(verts.max(axis=0) - verts.min(axis=0)))
+    if diag < 1e-9:
+        return None
+
+    tree = cKDTree(centered)
+    best_axis: int | None = None
+    best_med = float("inf")
+    for axis in (0, 1, 2):
+        mirrored = centered.copy()
+        mirrored[:, axis] *= -1.0
+        dists, _ = tree.query(mirrored)
+        med = float(np.median(dists)) / diag
+        p90 = float(np.percentile(dists, 90)) / diag
+        if med < 0.015 and p90 < 0.08 and med < best_med:
+            best_med = med
+            best_axis = axis
+    return best_axis
+
+
+def _simplify_symmetric_qem(
+    mesh: trimesh.Trimesh,
+    target_faces: int,
+    sym_axis: int,
+) -> trimesh.Trimesh | None:
+    """Slice half-mesh along symmetry plane, run feature-preserving QEM, and mirror-stitch.
+
+    Guarantees 100% exact left-right bilateral symmetry while preserving sharp convex tips
+    (ears, nose tip, tail) and concave profile creases (snout bridge, mouth/chin dip).
+    """
+    m = mesh.copy()
+    ctr = 0.5 * (m.bounds[0] + m.bounds[1])
+    x0 = float(ctr[sym_axis])
+    shift = np.zeros(3, dtype=float)
+    shift[sym_axis] = -x0
+    m.apply_translation(shift)
+
+    plane_n = np.zeros(3, dtype=float)
+    plane_n[sym_axis] = 1.0
+    half = trimesh.intersections.slice_mesh_plane(
+        m, plane_normal=plane_n, plane_origin=np.zeros(3, dtype=float)
+    )
+    if half is None or len(half.faces) < 4:
+        return None
+    half.merge_vertices(merge_tex=True, merge_norm=True)
+    half.update_faces(half.nondegenerate_faces())
+    half.update_faces(half.unique_faces())
+    half.remove_unreferenced_vertices()
+    comps = half.split(only_watertight=False, repair=False)
+    if not comps:
+        return None
+    half = max(comps, key=lambda c: (float(c.area), len(c.faces)))
+    half.remove_unreferenced_vertices()
+    trimesh.repair.fix_winding(half)
+
+    verts = np.asarray(half.vertices, dtype=float).copy()
+    faces = [list(map(int, f)) for f in half.faces]
+    n_v, n_f = len(verts), len(faces)
+    half_target = max(6, target_faces // 2)
+    if n_f <= half_target:
+        return None
+
+    edge_faces: dict[tuple[int, int], list[int]] = defaultdict(list)
+    for fi, (a, b, c) in enumerate(faces):
+        for u, v in ((a, b), (b, c), (c, a)):
+            edge_faces[(min(u, v), max(u, v))].append(fi)
+    bnd_edges = {ek for ek, fl in edge_faces.items() if len(fl) == 1}
+    if not bnd_edges:
+        return None
+
+    is_bnd = [False] * n_v
+    for u, v in bnd_edges:
+        if abs(verts[u, sym_axis]) > 0.5 or abs(verts[v, sym_axis]) > 0.5:
+            return None
+        is_bnd[u] = True
+        is_bnd[v] = True
+        verts[u, sym_axis] = 0.0
+        verts[v, sym_axis] = 0.0
+
+    active_f = [True] * n_f
+    active_v = [True] * n_v
+    v_faces: list[set[int]] = [set() for _ in range(n_v)]
+    v_adj: list[set[int]] = [set() for _ in range(n_v)]
+    v_ver = [0] * n_v
+    for fi, (a, b, c) in enumerate(faces):
+        v_faces[a].add(fi)
+        v_faces[b].add(fi)
+        v_faces[c].add(fi)
+        v_adj[a].update((b, c))
+        v_adj[b].update((a, c))
+        v_adj[c].update((a, b))
+
+    f_normals = np.zeros((n_f, 3), dtype=float)
+    f_areas = np.zeros(n_f, dtype=float)
+    ang_sum = np.zeros(n_v, dtype=float)
+    v_area = np.zeros(n_v, dtype=float)
+    for fi, (a, b, c) in enumerate(faces):
+        p0, p1, p2 = verts[a], verts[b], verts[c]
+        nn = np.cross(p1 - p0, p2 - p0)
+        nl = float(np.linalg.norm(nn))
+        if nl < 1e-12:
+            continue
+        f_areas[fi] = 0.5 * nl
+        f_normals[fi] = nn / nl
+        for vid in (a, b, c):
+            v_area[vid] += f_areas[fi] / 3.0
+        pts_tri, ids_tri = (p0, p1, p2), (a, b, c)
+        for k in range(3):
+            e1 = pts_tri[(k - 1) % 3] - pts_tri[k]
+            e2 = pts_tri[(k + 1) % 3] - pts_tri[k]
+            d1, d2 = float(np.linalg.norm(e1)), float(np.linalg.norm(e2))
+            if d1 > 1e-12 and d2 > 1e-12:
+                ang_sum[ids_tri[k]] += math.acos(
+                    float(np.clip(np.dot(e1, e2) / (d1 * d2), -1.0, 1.0))
+                )
+
+    v_dih_sum = np.zeros(n_v, dtype=float)
+    v_dih_cnt = np.zeros(n_v, dtype=float)
+    for (u, v), fl in edge_faces.items():
+        if len(fl) == 2:
+            dot = float(np.clip(np.dot(f_normals[fl[0]], f_normals[fl[1]]), -1.0, 1.0))
+            ang = math.acos(dot)
+            v_dih_sum[u] += ang
+            v_dih_cnt[u] += 1.0
+            v_dih_sum[v] += ang
+            v_dih_cnt[v] += 1.0
+    v_dih_mean = v_dih_sum / np.maximum(v_dih_cnt, 1.0)
+
+    bnd_adj: dict[int, list[int]] = defaultdict(list)
+    for u, v in bnd_edges:
+        bnd_adj[u].append(v)
+        bnd_adj[v].append(u)
+    profile_turn = np.zeros(n_v, dtype=float)
+    for u, nbs in bnd_adj.items():
+        if len(nbs) == 2:
+            e1 = verts[nbs[0]] - verts[u]
+            e2 = verts[nbs[1]] - verts[u]
+            d1, d2 = float(np.linalg.norm(e1)), float(np.linalg.norm(e2))
+            if d1 > 1e-12 and d2 > 1e-12:
+                profile_turn[u] = math.pi - math.acos(
+                    float(np.clip(np.dot(e1, e2) / (d1 * d2), -1.0, 1.0))
+                )
+
+    expected_ang = np.array([math.pi if is_bnd[i] else 2.0 * math.pi for i in range(n_v)])
+    defect = np.abs(expected_ang - ang_sum)
+    median_area = float(np.median(v_area)) if n_v > 0 else 1.0
+    small_boost = np.clip(median_area / np.maximum(v_area, median_area * 0.15), 0.7, 3.0)
+    v_feat = (
+        1.0
+        + 12.0 * (defect**2)
+        + 22.0 * (v_dih_mean**2)
+        + 32.0 * (profile_turn**2)
+    ) * (0.55 + 0.45 * small_boost)
+
+    quadrics = np.zeros((n_v, 4, 4), dtype=float)
+    mean_fa = float(np.mean(f_areas)) if n_f > 0 else 1.0
+    for fi, (a, b, c) in enumerate(faces):
+        n = f_normals[fi]
+        if float(np.linalg.norm(n)) < 0.5:
+            continue
+        pl = np.array([n[0], n[1], n[2], -float(np.dot(n, verts[a]))], dtype=float)
+        kp = np.outer(pl, pl)
+        w_area = 0.5 + 0.5 * (float(f_areas[fi]) / max(mean_fa, 1e-6))
+        for vid in (a, b, c):
+            quadrics[vid] += w_area * float(v_feat[vid]) * kp
+
+    for u, v in bnd_edges:
+        ev = verts[v] - verts[u]
+        el = float(np.linalg.norm(ev))
+        if el < 1e-12:
+            continue
+        pn = np.cross(plane_n, ev / el)
+        pnl = float(np.linalg.norm(pn))
+        if pnl < 1e-12:
+            continue
+        pn /= pnl
+        pl = np.array([pn[0], pn[1], pn[2], -float(np.dot(pn, verts[u]))], dtype=float)
+        kp = np.outer(pl, pl)
+        w_prof = 12.0 + 70.0 * (float(profile_turn[u]) ** 2 + float(profile_turn[v]) ** 2)
+        quadrics[u] += w_prof * kp
+        quadrics[v] += w_prof * kp
+
+    def eval_collapse(u: int, v: int) -> tuple[float, np.ndarray]:
+        qs = quadrics[u] + quadrics[v]
+        bu, bv = is_bnd[u], is_bnd[v]
+        cands: list[np.ndarray] = []
+        if bu and bv:
+            cands = [verts[u].copy(), verts[v].copy(), 0.5 * (verts[u] + verts[v])]
+            for p in cands:
+                p[sym_axis] = 0.0
+        elif bu:
+            cands = [verts[u].copy()]
+        elif bv:
+            cands = [verts[v].copy()]
+        else:
+            mat_a, vec_b = qs[:3, :3], -qs[:3, 3]
+            try:
+                if abs(float(np.linalg.det(mat_a))) > 1e-10:
+                    xo = np.linalg.solve(mat_a, vec_b)
+                    mid = 0.5 * (verts[u] + verts[v])
+                    elen = float(np.linalg.norm(verts[v] - verts[u]))
+                    if xo[sym_axis] > 1e-3 and float(np.linalg.norm(xo - mid)) <= max(
+                        elen * 1.3, 1e-6
+                    ):
+                        cands.append(xo)
+            except np.linalg.LinAlgError:
+                pass
+            cands.extend([verts[u], verts[v], 0.5 * (verts[u] + verts[v])])
+        best_cost = float("inf")
+        best_pos = cands[0]
+        for p in cands:
+            h = np.array([p[0], p[1], p[2], 1.0], dtype=float)
+            cost = max(0.0, float(h @ qs @ h))
+            if cost < best_cost:
+                best_cost = cost
+                best_pos = p
+        return best_cost, best_pos
+
+    heap: list[tuple[float, int, int, int, int, float, float, float]] = []
+    for u in range(n_v):
+        for v in v_adj[u]:
+            if u < v:
+                cost, pos = eval_collapse(u, v)
+                heapq.heappush(
+                    heap, (cost, u, v, 0, 0, float(pos[0]), float(pos[1]), float(pos[2]))
+                )
+
+    cur_faces = n_f
+    while cur_faces > half_target and heap:
+        _, u, v, vu, vv, px, py, pz = heapq.heappop(heap)
+        if not active_v[u] or not active_v[v] or v_ver[u] != vu or v_ver[v] != vv:
+            continue
+        if v not in v_adj[u]:
+            continue
+        bu, bv = is_bnd[u], is_bnd[v]
+        ek = (min(u, v), max(u, v))
+        is_eb = ek in bnd_edges
+        shared_fs = v_faces[u] & v_faces[v]
+        common = v_adj[u] & v_adj[v]
+
+        if is_eb:
+            if len(shared_fs) != 1 or len(common) != 1:
+                continue
+            if len(v_adj[next(iter(common))]) <= 3:
+                continue
+        else:
+            if (bu and bv) or len(shared_fs) != 2 or len(common) != 2:
+                continue
+            if any(len(v_adj[w]) <= 3 for w in common):
+                continue
+            if bu != bv:
+                intr, bnd_v = (v, u) if bu else (u, v)
+                if any(w not in common for w in v_adj[intr] if is_bnd[w] and w != bnd_v):
+                    continue
+
+        new_pos = np.array([px, py, pz], dtype=float)
+        if bu or bv:
+            new_pos[sym_axis] = 0.0
+        elif new_pos[sym_axis] <= 1e-3:
+            continue
+
+        ok = True
+        for fi in (v_faces[u] | v_faces[v]) - shared_fs:
+            a, b, c = faces[fi]
+            pa = new_pos if a in (u, v) else verts[a]
+            pb = new_pos if b in (u, v) else verts[b]
+            pc = new_pos if c in (u, v) else verts[c]
+            nn = np.cross(pb - pa, pc - pa)
+            nl = float(np.linalg.norm(nn))
+            if nl < 1e-10 or float(np.dot(nn / nl, f_normals[fi])) < 0.2:
+                ok = False
+                break
+        if not ok:
+            continue
+
+        keep, drop = (v, u) if (bv and not bu) else (u, v)
+        verts[keep] = new_pos
+        quadrics[keep] = quadrics[keep] + quadrics[drop]
+        active_v[drop] = False
+        if is_eb:
+            bnd_edges.discard(ek)
+        for nb in list(v_adj[drop]):
+            old_ek = (min(drop, nb), max(drop, nb))
+            if old_ek in bnd_edges:
+                bnd_edges.discard(old_ek)
+                if nb != keep:
+                    bnd_edges.add((min(keep, nb), max(keep, nb)))
+
+        for fi in shared_fs:
+            active_f[fi] = False
+            cur_faces -= 1
+            for w in faces[fi]:
+                v_faces[w].discard(fi)
+        for fi in list(v_faces[drop]):
+            if not active_f[fi]:
+                continue
+            f = faces[fi]
+            for idx in range(3):
+                if f[idx] == drop:
+                    f[idx] = keep
+            v_faces[keep].add(fi)
+        v_faces[drop].clear()
+        for fi in v_faces[keep]:
+            a, b, c = faces[fi]
+            nn = np.cross(verts[b] - verts[a], verts[c] - verts[a])
+            f_normals[fi] = nn / max(float(np.linalg.norm(nn)), 1e-12)
+        for nb in list(v_adj[drop]):
+            v_adj[nb].discard(drop)
+            if nb != keep:
+                v_adj[nb].add(keep)
+                v_adj[keep].add(nb)
+        v_adj[keep].discard(drop)
+        v_adj[keep].discard(keep)
+        v_adj[drop].clear()
+
+        v_ver[keep] += 1
+        aff = v_adj[keep] | {keep}
+        for w in aff:
+            if w != keep:
+                v_ver[w] += 1
+        pushed: set[tuple[int, int]] = set()
+        for w in aff:
+            for nb in v_adj[w]:
+                k2 = (min(w, nb), max(w, nb))
+                if k2 in pushed:
+                    continue
+                pushed.add(k2)
+                cn, pn = eval_collapse(k2[0], k2[1])
+                heapq.heappush(
+                    heap,
+                    (
+                        cn,
+                        k2[0],
+                        k2[1],
+                        v_ver[k2[0]],
+                        v_ver[k2[1]],
+                        float(pn[0]),
+                        float(pn[1]),
+                        float(pn[2]),
+                    ),
+                )
+
+    kept_f = [faces[i] for i in range(n_f) if active_f[i]]
+    if len(kept_f) < 3:
+        return None
+
+    used = sorted({vid for f in kept_f for vid in f})
+    remap = {old: idx for idx, old in enumerate(used)}
+    v_pos = [verts[old].copy() for old in used]
+    f_all = [[remap[a], remap[b], remap[c]] for a, b, c in kept_f]
+    mirror_idx: dict[int, int] = {}
+    for old in used:
+        if is_bnd[old] or abs(verts[old, sym_axis]) < 1e-5:
+            v_pos[remap[old]][sym_axis] = 0.0
+            mirror_idx[old] = remap[old]
+        else:
+            mv = verts[old].copy()
+            mv[sym_axis] *= -1.0
+            mirror_idx[old] = len(v_pos)
+            v_pos.append(mv)
+    for a, b, c in kept_f:
+        f_all.append([mirror_idx[a], mirror_idx[c], mirror_idx[b]])
+
+    full = trimesh.Trimesh(
+        vertices=np.array(v_pos, dtype=float), faces=np.array(f_all, dtype=int), process=True
+    )
+    full.merge_vertices()
+    full.update_faces(full.nondegenerate_faces())
+    full.update_faces(full.unique_faces())
+    full.remove_unreferenced_vertices()
+    trimesh.repair.fix_winding(full)
+    if full.is_watertight:
+        trimesh.repair.fix_inversion(full)
+    full.apply_translation(-shift)
+    try:
+        _check_manifold_watertight(full)
+    except MeshError:
+        return None
+    return full
+
+
 def _simplify_general(
     mesh: trimesh.Trimesh,
     target_faces: int,
     angle_tol_deg: float = 0.5,
 ) -> trimesh.Trimesh:
-    """Decimate a general watertight mesh without taking its convex hull."""
+    """Decimate a general watertight non-convex mesh while strictly preserving manifold topology.
+
+    If the mesh is bilaterally symmetric, automatically runs symmetry-preserving half-mesh QEM
+    so left/right features (ears, muzzle, cheeks, legs) remain exact mirrors.
+    """
     groups = _group_coplanar_triangles(mesh, angle_tol_deg=angle_tol_deg)
     if len(groups) <= target_faces:
         return mesh
 
-    verts = np.asarray(mesh.vertices, dtype=np.float32)
-    faces = np.asarray(mesh.faces, dtype=np.int32)
-    reduction = max(0.05, min(0.98, 1.0 - target_faces / len(faces)))
-    v_out, f_out = fast_simplification.simplify(verts, faces, target_reduction=reduction)
-    simplified = trimesh.Trimesh(vertices=np.asarray(v_out, dtype=float), faces=f_out, process=True)
-    trimesh.repair.fix_normals(simplified)
+    work = mesh
+    # For very high-poly inputs (> 3000 tris), pre-decimate gently if topology stays clean
+    if len(work.faces) > 3000 and target_faces < len(work.faces) // 3:
+        pre_target = max(1500, target_faces * 4)
+        reduction = max(0.05, min(0.95, 1.0 - pre_target / len(work.faces)))
+        try:
+            v_out, f_out = fast_simplification.simplify(
+                np.asarray(work.vertices, dtype=np.float32),
+                np.asarray(work.faces, dtype=np.int32),
+                target_reduction=reduction,
+                agg=5,
+            )
+            cand = trimesh.Trimesh(
+                vertices=np.asarray(v_out, dtype=float), faces=f_out, process=True
+            )
+            trimesh.repair.fix_normals(cand)
+            _check_manifold_watertight(cand)
+            work = cand
+        except Exception:
+            pass
+
+    sym_axis = _detect_symmetry_axis(work)
+    if sym_axis is not None:
+        sym_mesh = _simplify_symmetric_qem(work, target_faces=target_faces, sym_axis=sym_axis)
+        if sym_mesh is not None:
+            return sym_mesh
+
+    simplified = _simplify_manifold_qem(work, target_faces=target_faces)
     _check_manifold_watertight(simplified)
     return simplified
 
@@ -268,9 +906,21 @@ def _build_polymesh(
     edge_margin_mm: float = 3.0,
 ) -> PolyMesh:
     """Convert a triangulated Trimesh into a clean polygonal PolyMesh with diagnostics."""
-    groups = _group_coplanar_triangles(mesh, angle_tol_deg=angle_tol_deg)
+    raw_groups = _group_coplanar_triangles(mesh, angle_tol_deg=angle_tol_deg)
 
-    raw_loops = [_extract_polygon_loop(mesh, grp) for grp in groups]
+    # Extract simple CCW polygon boundary per coplanar group; if a non-convex coplanar patch
+    # has a hole or pinch vertex, fall back to its individual triangles cleanly.
+    groups: list[list[int]] = []
+    raw_loops: list[list[int]] = []
+    for grp in raw_groups:
+        try:
+            loop = _extract_polygon_loop(mesh, grp)
+            groups.append(grp)
+            raw_loops.append(loop)
+        except MeshError:
+            for fi in grp:
+                groups.append([fi])
+                raw_loops.append([int(v) for v in mesh.faces[fi]])
 
     # Compact vertex indexing (only keep vertices referenced by polygon loops)
     used_verts = sorted({vid for loop in raw_loops for vid in loop})
@@ -330,7 +980,13 @@ def _build_polymesh(
 
     max_angle_sum = float(angle_sums.max()) if len(angle_sums) > 0 else 0.0
     min_inradius = float(min(face_inradii)) if face_inradii else 0.0
-    is_convex = bool(mesh.is_convex) or max_angle_sum < (2.0 * np.pi - 1e-4)
+    adj_angles = np.asarray(mesh.face_adjacency_angles, dtype=float)
+    adj_convex = np.asarray(mesh.face_adjacency_convex, dtype=bool)
+    has_reflex_edges = bool(np.any((~adj_convex) & (adj_angles > np.radians(1.0))))
+    is_convex = (
+        bool(mesh.is_convex)
+        or (not has_reflex_edges and max_angle_sum < (2.0 * np.pi - 1e-4))
+    )
 
     warnings: list[str] = []
     saddle_count = int(np.sum(angle_sums >= 2.0 * np.pi - 1e-4))

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from stringfold.config import BuildConfig
 from stringfold.export.dxf_cut import export_cut_dxf
+from stringfold.export.html_preview import export_preview_html
 from stringfold.export.svg_cut import export_cut_svg
 from stringfold.export.svg_guide import export_threading_svg
 from stringfold.export.svg_paint_guide import export_paint_guide_svg
@@ -34,6 +35,7 @@ def _scale_pieces(pieces: list[UnfoldedPiece], factor: float) -> list[UnfoldedPi
                         parent_face_id=f.parent_face_id,
                         hinge_edge_local=f.hinge_edge_local,
                         depth=f.depth,
+                        region_id=f.region_id,
                     )
                     for f in p.faces
                 ],
@@ -51,6 +53,7 @@ def _scale_pieces(pieces: list[UnfoldedPiece], factor: float) -> list[UnfoldedPi
                     for e in p.edges
                 ],
                 total_area_mm2=p.total_area_mm2 * (factor**2),
+                region_count=p.region_count,
             )
         )
     return scaled
@@ -66,6 +69,7 @@ class BuildOutputs:
     threading_svg_path: Path
     paint_guide_svg_path: Path | None
     plan_json_path: Path
+    preview_html_path: Path | None = None
 
 
 def run_build(
@@ -88,7 +92,7 @@ def run_build(
     cumulative_scale = 1.0
     working_pieces = pieces
     for _ in range(4):
-        routing = plan_routing(working_pieces, cfg)
+        routing = plan_routing(working_pieces, cfg, mesh=poly_mesh)
         fabrication = build_fabrication(working_pieces, routing, cfg)
         placed_pieces, placed_routing, placed_fab, layout_res = layout_sheet(
             pieces=working_pieces,
@@ -146,6 +150,11 @@ def run_build(
         export_paint_guide_svg(plan, cfg, paint_guide_svg_path)
     plan.write_json(plan_json_path)
 
+    preview_html_path: Path | None = None
+    if cfg.preview_html:
+        preview_html_path = out_dir / f"{model_name}_preview.html"
+        export_preview_html(plan, preview_html_path)
+
     return BuildOutputs(
         plan=plan,
         cut_dxf_path=cut_dxf_path,
@@ -153,4 +162,5 @@ def run_build(
         threading_svg_path=threading_svg_path,
         paint_guide_svg_path=paint_guide_svg_path,
         plan_json_path=plan_json_path,
+        preview_html_path=preview_html_path,
     )

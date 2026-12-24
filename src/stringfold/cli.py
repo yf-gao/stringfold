@@ -9,6 +9,7 @@ import typer
 
 from stringfold import __version__
 from stringfold.config import BuildConfig, apply_page_size, load_preset
+from stringfold.export.svg_guide import loop_label
 
 app = typer.Typer(
     name="stringfold",
@@ -100,6 +101,13 @@ def build(
     mode: Annotated[
         str | None, typer.Option("--mode", help="Routing mode: baseline or pullupstructs")
     ] = None,
+    strings: Annotated[
+        str | None,
+        typer.Option(
+            "--strings",
+            help="Parallel string loops: 'auto' (default) or positive integer (1, 2, 3, ...)",
+        ),
+    ] = None,
     hole_d: Annotated[float | None, typer.Option("--hole-d", help="Hole diameter (mm)")] = None,
     edge_margin: Annotated[
         float | None, typer.Option("--edge-margin", help="Min distance from edges (mm)")
@@ -149,6 +157,13 @@ def build(
             help="Export 1:1 mirrored exterior paint/trace guide SVG for plain A4 paper",
         ),
     ] = None,
+    preview_html: Annotated[
+        bool | None,
+        typer.Option(
+            "--preview/--no-preview",
+            help="Also run pull-up physics simulation and export interactive 3D HTML preview",
+        ),
+    ] = None,
     page: Annotated[
         str | None, typer.Option("--page", help="Page size: a4, letter, a3, 50x70cm, or WxH")
     ] = None,
@@ -167,6 +182,18 @@ def build(
         if mode not in ("baseline", "pullupstructs"):
             raise typer.BadParameter("mode must be 'baseline' or 'pullupstructs'")
         cfg.mode = mode  # type: ignore[assignment]
+    if strings is not None:
+        s_val = strings.strip().lower()
+        if s_val == "auto":
+            cfg.num_strings = 0
+        else:
+            try:
+                parsed = int(s_val)
+            except ValueError as exc:
+                raise typer.BadParameter("strings must be 'auto' or a positive integer") from exc
+            if parsed < 1:
+                raise typer.BadParameter("strings must be >= 1 or 'auto'")
+            cfg.num_strings = parsed
     if hole_d is not None:
         cfg.hole_d_mm = hole_d
     if edge_margin is not None:
@@ -199,6 +226,8 @@ def build(
         cfg.enable_washers = washers
     if paint_guide is not None:
         cfg.paint_guide = paint_guide
+    if preview_html is not None:
+        cfg.preview_html = preview_html
     if page is not None:
         apply_page_size(cfg, page)
 
@@ -211,12 +240,36 @@ def build(
     typer.echo(f"  Threading SVG : {outputs.threading_svg_path}")
     if outputs.paint_guide_svg_path is not None:
         typer.echo(f"  Paint Guide   : {outputs.paint_guide_svg_path}")
+    if outputs.preview_html_path is not None:
+        typer.echo(f"  3D Preview    : {outputs.preview_html_path}")
     typer.echo(f"  Plan JSON     : {outputs.plan_json_path}")
+    if not outputs.plan.mesh.is_convex and outputs.plan.pieces:
+        p0 = outputs.plan.pieces[0]
+        n_val = sum(
+            1 for e in p0.edges if e.edge_type == "fold" and e.fold_direction == "valley"
+        )
+        n_mnt = sum(
+            1 for e in p0.edges if e.edge_type == "fold" and e.fold_direction == "mountain"
+        )
+        typer.echo(
+            f"  Convex regions: {p0.region_count} on 1 connected sheet "
+            f"({n_val} valley / {n_mnt} mountain folds)"
+        )
     typer.echo(
         f"  Holes / Flaps / Washers: {len(outputs.plan.routing.holes)} / "
         f"{len(outputs.plan.fabrication.flaps)} / {len(outputs.plan.fabrication.washers)}"
     )
-    typer.echo(f"  Est. string   : {outputs.plan.routing.estimated_string_length_mm:.0f} mm")
+    if outputs.plan.routing.string_count > 1:
+        parts = ", ".join(
+            f"{loop_label(idx)}:{ln:.0f} mm"
+            for idx, ln in enumerate(outputs.plan.routing.per_string_lengths_mm)
+        )
+        typer.echo(
+            f"  Est. string   : {outputs.plan.routing.estimated_string_length_mm:.0f} mm "
+            f"({outputs.plan.routing.string_count} parallel loops: {parts})"
+        )
+    else:
+        typer.echo(f"  Est. string   : {outputs.plan.routing.estimated_string_length_mm:.0f} mm")
     if outputs.plan.layout.warnings or outputs.plan.mesh.warnings:
         typer.echo("  Warnings:")
         for w in [*outputs.plan.mesh.warnings, *outputs.plan.layout.warnings]:
@@ -226,10 +279,71 @@ def build(
 @app.command()
 def preview(
     plan_json: Annotated[Path, typer.Argument(exists=True, readable=True, help="Plan JSON file")],
+    out: Annotated[
+        Path | None,
+        typer.Option("--out", "-o", help="Output HTML path (default: <model>_preview.html)"),
+    ] = None,
+    pre_crease: Annotated[
+        float,
+        typer.Option(
+            "--pre-crease",
+            help="Initial hand pre-crease fraction of target fold angles (0.0 to 0.5)",
+        ),
+    ] = 0.15,
+    friction: Annotated[
+        float,
+        typer.Option(
+            "--friction",
+            help="Capstan friction coefficient mu along string turns (0.0 = frictionless)",
+        ),
+    ] = 0.06,
+    report_json: Annotated[
+        Path | None,
+        typer.Option("--report-json", help="Optional path to write full simulation JSON report"),
+    ] = None,
 ) -> None:
-    """Generate a Three.js folding preview HTML (planned for M6)."""
-    typer.echo(f"Preview for {plan_json} will be implemented in M6.")
-    raise typer.Exit(code=0)
+    """Simulate pull-up physics and write an interactive 3D HTML preview & verification report."""
+    import json
+
+    from stringfold.export.html_preview import export_preview_html
+
+    if out is None:
+        stem = plan_json.stem.removesuffix("_plan")
+        out = plan_json.parent / f"{stem}_preview.html"
+
+    html_path, sim = export_preview_html(
+        plan_json,
+        out,
+        pre_crease_frac=pre_crease,
+        friction_mu=friction,
+    )
+    if report_json is not None:
+        report_json.parent.mkdir(parents=True, exist_ok=True)
+        report_json.write_text(json.dumps(sim.to_dict(), indent=2), encoding="utf-8")
+
+    verdict = "PASS" if sim.passed_verification else "PARTIAL / INSPECT"
+    typer.echo(f"Simulated '{sim.model_name}' [{verdict}]:")
+    typer.echo(f"  3D Preview HTML : {html_path}")
+    if report_json is not None:
+        typer.echo(f"  Report JSON     : {report_json}")
+    typer.echo(
+        f"  Hinges closed   : {sim.closed_hinges} / {sim.total_hinges} "
+        f"(inverted: {sim.inverted_hinges})"
+    )
+    typer.echo(
+        f"  Seam closure    : mean {sim.final_mean_seam_gap_mm:.2f} mm, "
+        f"max {sim.final_max_seam_gap_mm:.2f} mm "
+        f"(FK isometry err: {sim.fk_target_closure_err_mm:.4f} mm)"
+    )
+    typer.echo(f"  Self-intersections: {sim.self_intersecting_pairs_final}")
+    for s in sim.string_reports:
+        typer.echo(
+            f"  String {s.label} ({s.hole_count:2d}h)  : "
+            f"flat {s.flat_length_mm:.0f} mm -> sim {s.simulated_length_mm:.0f} mm "
+            f"(pull-in {s.pull_in_mm:.0f} mm)"
+        )
+    for note in sim.summary_notes:
+        typer.echo(f"  Note: {note}")
 
 
 @app.command("init-examples")
@@ -238,7 +352,7 @@ def init_examples(
         "examples"
     ),
 ) -> None:
-    """Generate CC0 starter 3D meshes (cube, icosahedron, truncated octahedron, cute ghost)."""
+    """Generate built-in starter 3D meshes (cube, icosahedron, truncated octahedron)."""
     from stringfold.primitives import write_example_meshes
 
     paths = write_example_meshes(out_dir)

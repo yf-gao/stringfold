@@ -82,6 +82,56 @@ def dashed_fold_segments(
     return dashes
 
 
+def mountain_fold_segments(
+    p0: Point2D,
+    p1: Point2D,
+    cut_len: float,
+    gap_len: float,
+    fold_inset: float = 2.0,
+) -> list[tuple[Point2D, Point2D]]:
+    """Subdivide a mountain fold into dash-dot segments (visually distinct from valley dashes)."""
+    dx = p1[0] - p0[0]
+    dy = p1[1] - p0[1]
+    length = math.hypot(dx, dy)
+    if length < 3.5:
+        return []
+    ux, uy = dx / length, dy / length
+
+    inset = max(0.0, fold_inset)
+    usable = length - 2.0 * inset
+    long_dash = max(cut_len * 1.4, 1.2)
+    dot_len = max(cut_len * 0.45, 0.45)
+    gap = max(gap_len * 0.85, 1.2)
+
+    if usable < long_dash + gap + dot_len:
+        return dashed_fold_segments(p0, p1, cut_len, gap_len, fold_inset)
+
+    # Pattern: long_dash, gap, dot_len, gap, ... ending on long_dash
+    segs_1d: list[tuple[float, float]] = []
+    pos = 0.0
+    is_dot = False
+    while True:
+        seg_l = dot_len if is_dot else long_dash
+        if pos + seg_l > usable + 1e-6:
+            break
+        segs_1d.append((pos, pos + seg_l))
+        pos += seg_l + gap
+        is_dot = not is_dot
+
+    if not segs_1d:
+        return dashed_fold_segments(p0, p1, cut_len, gap_len, fold_inset)
+
+    span = segs_1d[-1][1]
+    offset = 0.5 * (length - span)
+    return [
+        (
+            (p0[0] + ux * (offset + s0), p0[1] + uy * (offset + s0)),
+            (p0[0] + ux * (offset + s1), p0[1] + uy * (offset + s1)),
+        )
+        for s0, s1 in segs_1d
+    ]
+
+
 def inset_fold_segment(
     p0: Point2D,
     p1: Point2D,
@@ -205,13 +255,14 @@ def export_cut_svg(plan: BuildPlan, cfg: BuildConfig, out_path: Path) -> Path:
 
     def emit_fold(p0: Point2D, p1: Point2D, direction: str) -> None:
         fab = plan.fabrication
+        seg_fn = mountain_fold_segments if direction == "mountain" else dashed_fold_segments
         if fab.score_mode == "perforate":
-            for d0, d1 in dashed_fold_segments(
+            for d0, d1 in seg_fn(
                 p0, p1, fab.cut_len_mm, fab.gap_len_mm, fab.fold_inset_mm
             ):
                 _add_line(cut_layer, d0, d1, extra={"data-fold": direction})
         elif fab.engrave_dashed:
-            for d0, d1 in dashed_fold_segments(
+            for d0, d1 in seg_fn(
                 p0, p1, fab.cut_len_mm, fab.gap_len_mm, fab.fold_inset_mm
             ):
                 _add_line(score_layer, d0, d1, extra={"data-fold": direction})

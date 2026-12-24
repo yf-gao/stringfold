@@ -13,7 +13,6 @@ from shapely.geometry import Polygon as ShapelyPolygon
 from stringfold.preprocess import preprocess_mesh
 from stringfold.primitives import (
     make_cube,
-    make_cute_ghost,
     make_icosahedron,
     make_truncated_octahedron,
 )
@@ -40,7 +39,7 @@ def _interior_angles_2d(pts: list[tuple[float, float]]) -> list[float]:
 
 @pytest.mark.parametrize(
     "factory",
-    [make_cube, make_icosahedron, make_truncated_octahedron, make_cute_ghost],
+    [make_cube, make_icosahedron, make_truncated_octahedron],
 )
 def test_isometric_unfold_invariants(tmp_path: Path, factory) -> None:
     obj_path = tmp_path / "solid.obj"

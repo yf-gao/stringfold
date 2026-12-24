@@ -63,6 +63,7 @@ class Face2D:
     parent_face_id: int | None
     hinge_edge_local: int | None
     depth: int
+    region_id: int | None = None
 
 
 @dataclass
@@ -89,6 +90,7 @@ class UnfoldedPiece:
     faces: list[Face2D]
     edges: list[Edge2D]
     total_area_mm2: float
+    region_count: int = 1
 
 
 @dataclass
@@ -109,11 +111,12 @@ class Hole:
 
 @dataclass
 class ThreadingStep:
-    """One ordered step in the string path through a hole."""
+    """One ordered step in a string path through a hole."""
 
     step_index: int
     hole_id: int
     entry_side: Literal["concave", "convex"]
+    string_id: int = 0
 
 
 @dataclass
@@ -126,6 +129,8 @@ class RoutingPlan:
     estimated_string_length_mm: float
     total_turn_angle_rad: float
     exit_face_id: int | None = None
+    string_count: int = 1
+    per_string_lengths_mm: list[float] = field(default_factory=list)
 
 
 @dataclass

@@ -11,7 +11,7 @@ Inspired by **PullupStructs** (*Niu, Yang, Nisser, Mueller — MIT, TEI '23*).
 
 - **Mesh preprocessing (`preprocess`)**: Loads OBJ / STL / PLY, cleans topology, isolates the largest component, applies convexity-preserving decimation, merges coplanar triangles into clean polygonal faces, and checks fabrication feasibility (`stringfold inspect`).
 - **Overlap-free unfolding (`unfold`)**: Tries steepest-edge cut trees, greatest-increase cut trees, and largest-face BFS with `shapely` overlap detection, preserving exact 2D↔3D vertex correspondence and target dihedral angles.
-- **Pull-string routing (`route`)**: Mode A perimeter threading with acute-corner bisector hole placement, concave-side routing, and base-face string exit (Mode B PullupStructs optimization coming in M5).
+- **Pull-string routing (`route`)**: Mode B (`pullupstructs`, default) topology-aware routing using 3D vertex equivalence, 100% cut-edge coverage, kinematic hinge rigidity, on-paper visibility-graph transits, and automatic **multi-loop parallel routing** (`--strings auto|1|2|3...`) to cut capstan friction dramatically; legacy Mode A (`baseline`) remains available.
 - **Cardstock-grade fabrication (`fabricate`)**:
   - Configurable score lines (`perforate` dashed cut-through or dedicated `layer` for low-power laser / Cricut scoring).
   - Chamfered fold-over **reinforcement flaps** on free cut edges (with exact mirrored holes and overlap fallback).
@@ -32,14 +32,14 @@ Requires Python 3.11+ and [`uv`](https://docs.astral.sh/uv/).
 # Install dependencies
 uv sync --extra dev
 
-# Generate CC0 starter meshes (cube, icosahedron, truncated octahedron, cute ghost)
+# Generate built-in starter meshes (cube, icosahedron, truncated octahedron)
 uv run stringfold init-examples
 
-# Inspect the cute ghost model
-uv run stringfold inspect examples/ghost.obj --height-mm 100
+# Inspect the icosahedron model
+uv run stringfold inspect examples/icosahedron.obj --height-mm 100
 
-# Build laser-ready A4 SVG + threading guide + plan.json
-uv run stringfold build examples/ghost.obj --height-mm 100 --out out/
+# Build laser-ready A4 DXF + threading guide + plan.json
+uv run stringfold build examples/icosahedron.obj --height-mm 100 --out out/
 ```
 
 ---
@@ -62,7 +62,7 @@ The default preset (`presets/lightburn_laser.toml`) is tuned for:
 1. **Laser default, Cricut supported**: Default hole diameter is `1.2 mm` (laser). Use `--preset cricut_300gsm` or `--hole-d 1.8` for drag-blade cutters on 300 g cardstock.
 2. **String side**: Defaults to the concave (interior) side so pulling creates closing torque and hides the thread inside the finished sculpture.
 3. **Paper thickness compensation**: Stored as `paper_thickness_mm` in config/plan (`0.38 mm` default) and reserved for future crease-offset compensation.
-4. **Routing mode**: Mode A (`baseline`) is implemented now; Mode B (`pullupstructs` vertex-equivalence + angular/length 2-opt) and the Three.js folding preview (`stringfold preview`) follow in M5–M6.
+4. **Routing mode**: Mode B (`pullupstructs`, default) uses 3D vertex equivalence, kinematic hinge rigidity, and on-paper visibility-graph transits; legacy Mode A (`--mode baseline`) remains available. The Three.js folding preview (`stringfold preview`) follows in M6.
 
 ---
 

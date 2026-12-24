@@ -102,6 +102,7 @@ def _apply_transform_to_piece(
             parent_face_id=f.parent_face_id,
             hinge_edge_local=f.hinge_edge_local,
             depth=f.depth,
+            region_id=f.region_id,
         )
         for f in piece.faces
     ]
@@ -125,6 +126,7 @@ def _apply_transform_to_piece(
         faces=new_faces,
         edges=new_edges,
         total_area_mm2=piece.total_area_mm2 * (scale**2),
+        region_count=piece.region_count,
     )
 
 
@@ -301,16 +303,28 @@ def layout_sheet(
             wx += d + w_gap
             w_row_h = max(w_row_h, d)
 
-    # Recompute string length after layout_scale
+    # Recompute per-string closed-loop lengths after layout_scale
     hole_by_id = {h.hole_id: h for h in new_holes}
-    est_len = 0.0
-    for i in range(len(routing.steps) - 1):
-        ha = hole_by_id[routing.steps[i].hole_id]
-        hb = hole_by_id[routing.steps[i + 1].hole_id]
-        est_len += float(np.hypot(hb.x - ha.x, hb.y - ha.y))
-    # Add 150 mm grip tail allowance at ends
-    if routing.steps:
-        est_len += 150.0
+    steps_by_string: dict[int, list] = {}
+    for st in routing.steps:
+        steps_by_string.setdefault(st.string_id, []).append(st)
+
+    per_string_lengths: list[float] = []
+    for sid in sorted(steps_by_string):
+        grp = steps_by_string[sid]
+        n_grp = len(grp)
+        loop_len = 0.0
+        if n_grp >= 2:
+            for i in range(n_grp):
+                ha = hole_by_id[grp[i].hole_id]
+                hb = hole_by_id[grp[(i + 1) % n_grp].hole_id]
+                loop_len += float(np.hypot(hb.x - ha.x, hb.y - ha.y))
+        if n_grp >= 1:
+            loop_len += 150.0  # grip tail allowance per string
+        per_string_lengths.append(loop_len)
+
+    est_len = float(sum(per_string_lengths))
+    string_count = max(1, len(per_string_lengths))
 
     new_routing = RoutingPlan(
         mode=routing.mode,
@@ -319,6 +333,8 @@ def layout_sheet(
         estimated_string_length_mm=est_len,
         total_turn_angle_rad=routing.total_turn_angle_rad,
         exit_face_id=routing.exit_face_id,
+        string_count=string_count,
+        per_string_lengths_mm=per_string_lengths,
     )
     new_fab = FabricationData(
         flaps=new_flaps,

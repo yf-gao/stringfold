@@ -20,7 +20,7 @@ from stringfold.export.svg_paint_guide import (
     registration_targets_cut,
 )
 from stringfold.pipeline import run_build
-from stringfold.primitives import make_cube, make_cute_ghost
+from stringfold.primitives import make_cube, make_icosahedron
 
 SVG_NS = "{http://www.w3.org/2000/svg}"
 runner = CliRunner()
@@ -53,8 +53,8 @@ def _extract_svg_xy_bounds(svg_path: Path) -> tuple[float, float, float, float]:
 
 @pytest.mark.parametrize("score_mode", ["engrave", "perforate", "layer"])
 def test_cut_dxf_layers_units_and_bounds(tmp_path: Path, score_mode: str) -> None:
-    obj_path = tmp_path / "ghost.obj"
-    make_cute_ghost().export(obj_path)
+    obj_path = tmp_path / "icosahedron.obj"
+    make_icosahedron().export(obj_path)
 
     cfg = BuildConfig(
         height_mm=100.0,
@@ -134,8 +134,8 @@ def test_dashed_fold_segments_respect_boundary_inset_and_dash_gap() -> None:
 
 
 def test_dxf_dashed_engrave_never_touches_fold_vertices(tmp_path: Path) -> None:
-    obj_path = tmp_path / "ghost.obj"
-    make_cute_ghost().export(obj_path)
+    obj_path = tmp_path / "icosahedron.obj"
+    make_icosahedron().export(obj_path)
     cfg = BuildConfig(
         height_mm=100.0,
         cut_format="dxf",
@@ -176,8 +176,8 @@ def test_dxf_dashed_engrave_never_touches_fold_vertices(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("score_mode", ["perforate", "layer"])
 def test_cut_svg_units_layers_and_margins(tmp_path: Path, score_mode: str) -> None:
-    obj_path = tmp_path / "ghost.obj"
-    make_cute_ghost().export(obj_path)
+    obj_path = tmp_path / "icosahedron.obj"
+    make_icosahedron().export(obj_path)
 
     cfg = BuildConfig(
         height_mm=100.0,
@@ -212,7 +212,7 @@ def test_cut_svg_units_layers_and_margins(tmp_path: Path, score_mode: str) -> No
     # plan.json parses cleanly and has schema_version
     plan_data = json.loads(outputs.plan_json_path.read_text(encoding="utf-8"))
     assert plan_data["schema_version"] == "1.0"
-    assert plan_data["model_name"] == "ghost"
+    assert plan_data["model_name"] == "icosahedron"
 
 
 def test_presets_load_cleanly() -> None:
@@ -263,8 +263,8 @@ def test_cli_end_to_end(tmp_path: Path) -> None:
 
 
 def test_paint_guide_exterior_mirror_and_up_vectors(tmp_path: Path) -> None:
-    obj_path = tmp_path / "ghost.obj"
-    make_cute_ghost().export(obj_path)
+    obj_path = tmp_path / "icosahedron.obj"
+    make_icosahedron().export(obj_path)
 
     cfg = BuildConfig(height_mm=100.0, paint_guide=True)
     outputs = run_build(obj_path, tmp_path / "out", cfg)

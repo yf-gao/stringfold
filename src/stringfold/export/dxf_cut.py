@@ -9,7 +9,11 @@ import ezdxf
 from ezdxf import units
 
 from stringfold.config import BuildConfig
-from stringfold.export.svg_cut import dashed_fold_segments, inset_fold_segment
+from stringfold.export.svg_cut import (
+    dashed_fold_segments,
+    inset_fold_segment,
+    mountain_fold_segments,
+)
 from stringfold.export.svg_paint_guide import registration_targets_cut
 from stringfold.schema import BuildPlan, Point2D
 
@@ -93,16 +97,17 @@ def export_cut_dxf(plan: BuildPlan, cfg: BuildConfig, out_path: Path) -> Path:
     def add_engrave_line(p0: Point2D, p1: Point2D) -> None:
         msp.add_line(_to_dxf(p0, h), _to_dxf(p1, h), dxfattribs=engrave_attribs)
 
-    def add_fold_line(p0: Point2D, p1: Point2D) -> None:
+    def add_fold_line(p0: Point2D, p1: Point2D, direction: str = "valley") -> None:
         fab = plan.fabrication
+        seg_fn = mountain_fold_segments if direction == "mountain" else dashed_fold_segments
         if fab.score_mode == "perforate":
-            for d0, d1 in dashed_fold_segments(
+            for d0, d1 in seg_fn(
                 p0, p1, fab.cut_len_mm, fab.gap_len_mm, fab.fold_inset_mm
             ):
                 add_cut_line(d0, d1)
         elif fab.engrave_dashed:
             # Physical vector dash segments inset from vertices: safe even on high-power lasers
-            for d0, d1 in dashed_fold_segments(
+            for d0, d1 in seg_fn(
                 p0, p1, fab.cut_len_mm, fab.gap_len_mm, fab.fold_inset_mm
             ):
                 add_engrave_line(d0, d1)
@@ -118,7 +123,7 @@ def export_cut_dxf(plan: BuildPlan, cfg: BuildConfig, out_path: Path) -> Path:
     for piece in plan.pieces:
         for edge in piece.edges:
             if edge.edge_type == "fold":
-                add_fold_line(edge.p0, edge.p1)
+                add_fold_line(edge.p0, edge.p1, edge.fold_direction)
             else:
                 edge_flaps = flaps_by_edge.get((piece.piece_id, edge.edge_id), [])
                 if not edge_flaps:

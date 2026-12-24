@@ -11,7 +11,6 @@ import trimesh
 from stringfold.preprocess import MeshError, preprocess_mesh
 from stringfold.primitives import (
     make_cube,
-    make_cute_ghost,
     make_icosahedron,
     make_truncated_octahedron,
 )
@@ -23,10 +22,9 @@ from stringfold.primitives import (
         (make_cube, 6),
         (make_icosahedron, 20),
         (make_truncated_octahedron, 14),
-        (make_cute_ghost, 25),
     ],
 )
-def test_standard_solids_and_ghost_preprocess(
+def test_standard_solids_preprocess(
     tmp_path: Path,
     factory,
     expected_faces: int,

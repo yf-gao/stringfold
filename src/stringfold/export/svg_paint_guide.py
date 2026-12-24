@@ -320,10 +320,18 @@ def export_paint_guide_svg(plan: BuildPlan, cfg: BuildConfig, out_path: Path) ->
             mp0 = mirror_x(edge.p0, w)
             mp1 = mirror_x(edge.p1, w)
             if edge.edge_type == "fold":
-                ET.SubElement(
-                    faces_g,
-                    f"{{{SVG_NS}}}line",
-                    {
+                if edge.fold_direction == "mountain":
+                    fold_attrs = {
+                        "x1": _fmt(mp0[0]),
+                        "y1": _fmt(mp0[1]),
+                        "x2": _fmt(mp1[0]),
+                        "y2": _fmt(mp1[1]),
+                        "stroke": "#C2185B",
+                        "stroke-width": "0.5",
+                        "stroke-dasharray": "3.5,1.3,0.8,1.3",
+                    }
+                else:
+                    fold_attrs = {
                         "x1": _fmt(mp0[0]),
                         "y1": _fmt(mp0[1]),
                         "x2": _fmt(mp1[0]),
@@ -331,8 +339,8 @@ def export_paint_guide_svg(plan: BuildPlan, cfg: BuildConfig, out_path: Path) ->
                         "stroke": "#9CA3AF",
                         "stroke-width": "0.3",
                         "stroke-dasharray": "1.8,1.5",
-                    },
-                )
+                    }
+                ET.SubElement(faces_g, f"{{{SVG_NS}}}line", fold_attrs)
             else:
                 ET.SubElement(
                     faces_g,

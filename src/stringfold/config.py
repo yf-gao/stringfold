@@ -42,8 +42,9 @@ class BuildConfig:
     height_mm: float = 100.0
 
     # Routing
-    mode: Literal["baseline", "pullupstructs"] = "baseline"
+    mode: Literal["baseline", "pullupstructs"] = "pullupstructs"
     string_side: Literal["concave", "convex"] = "concave"
+    num_strings: int = 0  # 0 = auto (1 for <=12 holes, 2 for 13-20, 3 for 21+)
 
     # Fabrication
     hole_d_mm: float = 1.2
@@ -56,6 +57,7 @@ class BuildConfig:
     engrave_labels: bool = True
     paint_guide: bool = True
     align_marks: bool = True
+    preview_html: bool = False
 
     # Page / layout
     page: str = "a4"
