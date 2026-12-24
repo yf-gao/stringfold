@@ -37,23 +37,31 @@ EXAMPLES = [
         "build_kwargs": {"height_mm": 100.0, "convex_hull": True, "target_faces": 40},
     },
     {
-        "slug": "cube",
-        "source_stem": "cube",
-        "mesh_path": "examples/cube.obj",
-        "title": "Cube",
-        "subtitle": "6-face starter pattern driven by a single continuous pull-string",
-        "tag": "Convex · 1 Loop",
-        "difficulty": "Starter",
+        "slug": "heart",
+        "source_stem": "heart",
+        "mesh_path": "examples/heart.obj",
+        "title": "Heart",
+        "subtitle": "23-face faceted convex heart with sliver-free panels and 2 loops",
+        "tag": "Convex · 2 Loops",
+        "difficulty": "Intermediate",
         "description": (
-            "The fastest first build on any laser or craft cutter: six square panels, five "
-            "fold-over edge tabs, one washer, and a single 695 mm thread loop that snaps the flat "
-            "cross into a rigid 55 mm cube."
+            "A faceted 3D heart cleaned with --min-face-inradius 3.0 so every panel has full "
+            "hole margin: 23 crisp faces, 11 fold-over edge tabs, 5 washers, and two balanced "
+            "pull-loops that close all 22 hinges cleanly."
         ),
-        "cli": "uv run stringfold build examples/cube.obj --height-mm 55 --preview",
+        "cli": (
+            "uv run stringfold build examples/heart.obj --height-mm 100 "
+            "--min-face-inradius 3.0 --preview"
+        ),
         "default_color_mode": "paper",
-        "hero_yaw": 0.72,
-        "hero_pitch": 0.36,
-        "build_kwargs": {"height_mm": 55.0, "convex_hull": True, "target_faces": 40},
+        "hero_yaw": 0.45,
+        "hero_pitch": 0.72,
+        "build_kwargs": {
+            "height_mm": 100.0,
+            "convex_hull": True,
+            "target_faces": 40,
+            "min_face_inradius_mm": 3.0,
+        },
     },
     {
         "slug": "little-dog",
