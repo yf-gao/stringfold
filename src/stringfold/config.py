@@ -71,10 +71,11 @@ class BuildConfig:
 
 
 def default_presets_dir() -> Path:
-    """Return the repository presets directory if present."""
-    # Works in editable / source checkout
-    candidate = Path(__file__).resolve().parents[2] / "presets"
-    return candidate
+    """Return the presets directory (repo checkout first, then packaged wheel fallback)."""
+    repo_candidate = Path(__file__).resolve().parents[2] / "presets"
+    if repo_candidate.is_dir():
+        return repo_candidate
+    return Path(__file__).resolve().parent / "presets"
 
 
 def load_preset(preset: str | Path) -> BuildConfig:

@@ -77,7 +77,7 @@ uv run stringfold preview out/icosahedron_plan.json --pre-crease 0.15 --friction
 | :--- | :--- | :--- |
 | `-o, --out PATH` | `<model>_preview.html` | Output HTML path |
 | `--pre-crease FLOAT` | `0.15` | Initial hand pre-crease fraction of target fold angles (`0.0`–`0.5`) |
-| `--friction FLOAT` | `0.06` | Capstan friction coefficient $\mu$ along string turns |
+| `--friction FLOAT` | `0.06` | Capstan friction coefficient μ along string turns |
 | `--report-json PATH` | `None` | Optional path to write full simulation diagnostics JSON |
 
 ---

@@ -5,12 +5,14 @@ Cut a flat sheet of cardstock, thread a single string following the generated gu
 
 Inspired by **PullupStructs** (*Niu, Yang, Nisser, Mueller — MIT, TEI '23*).
 
+**[Live 3D Showcase & Documentation →](https://yf-gao.github.io/stringfold/)**
+
 ---
 
 ## Features
 
-- **Mesh preprocessing (`preprocess`)**: Loads OBJ / STL / PLY, cleans topology, isolates the largest component, applies convexity-preserving decimation, merges coplanar triangles into clean polygonal faces, and checks fabrication feasibility (`stringfold inspect`).
-- **Overlap-free unfolding (`unfold`)**: Tries steepest-edge cut trees, greatest-increase cut trees, and largest-face BFS with `shapely` overlap detection, preserving exact 2D↔3D vertex correspondence and target dihedral angles.
+- **Mesh preprocessing (`preprocess`)**: Loads OBJ / STL / PLY (skipping external materials/textures), cleans topology, isolates the largest component, applies convexity-preserving decimation, merges coplanar triangles into clean polygonal faces, optionally prunes thin sliver faces (`--min-face-inradius`), and checks fabrication feasibility (`stringfold inspect`).
+- **Non-convex decomposition & overlap-free unfolding (`decompose` + `unfold`)**: Tries steepest-edge cut trees, greatest-increase cut trees, and largest-face BFS with `shapely` overlap detection; for non-convex models (`--no-convex-hull`), segments concave regions onto a single connected sheet tracking both valley and mountain creases while preserving exact 2D↔3D vertex correspondence and target dihedral angles.
 - **Pull-string routing (`route`)**: Mode B (`pullupstructs`, default) topology-aware routing using 3D vertex equivalence, 100% cut-edge coverage, kinematic hinge rigidity, on-paper visibility-graph transits, and automatic **multi-loop parallel routing** (`--strings auto|1|2|3...`) to cut capstan friction dramatically; legacy Mode A (`baseline`) remains available.
 - **Cardstock-grade fabrication (`fabricate`)**:
   - Configurable score lines (`perforate` dashed cut-through or dedicated `layer` for low-power laser / Cricut scoring).
@@ -20,6 +22,7 @@ Inspired by **PullupStructs** (*Niu, Yang, Nisser, Mueller — MIT, TEI '23*).
   - `<name>_cut.dxf` — millimeter DXF (R2010, `$INSUNITS = 4`) with two clean layers for LightBurn/laser cutters: **`CUT`** (red, ACI 1: outer boundaries, flaps, holes, washers) and **`ENGRAVE`** (blue, ACI 5: fold creases, part labels, optional `T1`/`T2` alignment crosshairs). Pass `--cut-format svg` (or `--preset cricut_300gsm`) to export SVG instead.
   - `<name>_threading.svg` — numbered holes, directional arrows, front/back indicators, and estimated string length.
   - `<name>_paint_guide.svg` — 1:1 horizontally mirrored **exterior-side-up** guide for plain A4 paper (with 3D `↑` UP arrows, `★ FRONT`/`BACK`/`LEFT`/`RIGHT`/`TOP`/`BASE` labels, hole keep-out halos, and a 50 mm scale check bar) so you can laser-cut 300 g cardstock first and trace or hand-paint with zero misalignment.
+  - `<name>_preview.html` — standalone zero-dependency WebGL 3D pull-up physics simulator and hinge-closure verifier (pass `--preview` to `stringfold build` or run `stringfold preview <plan.json>`).
   - `<name>_plan.json` — full versioned intermediate geometry for downstream tools.
 
 ---
@@ -38,8 +41,8 @@ uv run stringfold init-examples
 # Inspect the icosahedron model
 uv run stringfold inspect examples/icosahedron.obj --height-mm 100
 
-# Build laser-ready A4 DXF + threading guide + plan.json
-uv run stringfold build examples/icosahedron.obj --height-mm 100 --out out/
+# Build laser-ready A4 DXF + threading guide + interactive 3D preview + plan.json
+uv run stringfold build examples/icosahedron.obj --height-mm 100 --preview --out out/
 ```
 
 ---
@@ -62,14 +65,14 @@ The default preset (`presets/lightburn_laser.toml`) is tuned for:
 1. **Laser default, Cricut supported**: Default hole diameter is `1.2 mm` (laser). Use `--preset cricut_300gsm` or `--hole-d 1.8` for drag-blade cutters on 300 g cardstock.
 2. **String side**: Defaults to the concave (interior) side so pulling creates closing torque and hides the thread inside the finished sculpture.
 3. **Paper thickness compensation**: Stored as `paper_thickness_mm` in config/plan (`0.38 mm` default) and reserved for future crease-offset compensation.
-4. **Routing mode**: Mode B (`pullupstructs`, default) uses 3D vertex equivalence, kinematic hinge rigidity, and on-paper visibility-graph transits; legacy Mode A (`--mode baseline`) remains available. The Three.js folding preview (`stringfold preview`) follows in M6.
+4. **Routing mode & simulation preview**: Mode B (`pullupstructs`, default) uses 3D vertex equivalence, kinematic hinge rigidity, and on-paper visibility-graph transits; legacy Mode A (`--mode baseline`) remains available. Standalone WebGL folding simulation and verification are built in via `--preview` or `stringfold preview <plan.json>`.
 
 ---
 
 ## Development
 
 ```bash
-uv run ruff check src tests
+uv run ruff check src tests scripts
 uv run pytest
 ```
 

@@ -186,7 +186,7 @@ def build(
         str | None, typer.Option("--page", help="Page size: a4, letter, a3, 50x70cm, or WxH")
     ] = None,
 ) -> None:
-    """Build cut SVG, threading guide SVG, and plan.json from a 3D mesh."""
+    """Build cut DXF/SVG, threading & paint guides, optional 3D preview, and plan.json."""
     from stringfold.pipeline import run_build
 
     cfg = load_preset(preset) if preset else BuildConfig()

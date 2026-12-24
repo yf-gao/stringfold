@@ -34,3 +34,8 @@ Inspired by **PullupStructs** (*MIT, TEI '23*), Mode B (`pullupstructs`, default
 
 - Solves forward kinematics along the spanning fold tree with configurable hand pre-crease (`--pre-crease`) and capstan friction (`--friction`).
 - Reports closed/partial/stalled/inverted hinges, final seam closure gaps, FK isometry error, and triangle self-intersections before you send a single sheet to the laser cutter.
+
+## 6. Sheet Layout & Export (`layout` + `export`)
+
+- Packs net pieces and standalone washers onto your target sheet (`a4`, `letter`, `a3`, `50x70cm`, or custom `WxH`), automatically scaling down with a warning if a single piece exceeds the printable area.
+- Exports millimeter-accurate `CUT` / dashed `ENGRAVE` DXF or SVG cut files, color-coded threading diagrams, 1:1 mirrored exterior paint guides, standalone WebGL 3D previews, and versioned `*_plan.json` geometry.

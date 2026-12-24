@@ -48,6 +48,9 @@ stringfold = "stringfold.cli:app"
 [tool.hatch.build.targets.wheel]
 packages = ["src/stringfold"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"presets" = "stringfold/presets"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
