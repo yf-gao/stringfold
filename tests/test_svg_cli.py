@@ -317,3 +317,56 @@ def test_paint_guide_exterior_mirror_and_up_vectors(tmp_path: Path) -> None:
                 dx = m_pts[i_high][0] - m_pts[i_low][0]
                 dy = m_pts[i_high][1] - m_pts[i_low][1]
                 assert dx * vec[0] + dy * vec[1] > 0.0
+
+
+def test_cli_min_face_inradius_flag(tmp_path: Path) -> None:
+    import numpy as np
+    import trimesh
+
+    pts = []
+    for x in (-1.0, 1.0):
+        for y in (-1.0, 1.0):
+            for z in (-1.0, 1.0):
+                if x > 0 and z > 0:
+                    pts.append([1.0 - 0.015, y, 1.0])
+                    pts.append([1.0, y, 1.0 - 0.015])
+                else:
+                    pts.append([x, y, z])
+    chamfered = trimesh.convex.convex_hull(np.array(pts, dtype=float))
+    trimesh.repair.fix_normals(chamfered)
+    mesh_path = tmp_path / "chamfered.obj"
+    chamfered.export(mesh_path)
+    out_dir = tmp_path / "chamfered_out"
+
+    res_inspect = runner.invoke(
+        app,
+        ["inspect", str(mesh_path), "--height-mm", "55", "--min-face-inradius", "3.0"],
+    )
+    assert res_inspect.exit_code == 0
+    assert "Warnings:" not in res_inspect.stdout
+
+    res_build = runner.invoke(
+        app,
+        [
+            "build",
+            str(mesh_path),
+            "--height-mm",
+            "55",
+            "--min-face-inradius",
+            "3.0",
+            "--out",
+            str(out_dir),
+        ],
+    )
+    assert res_build.exit_code == 0
+    assert "Warnings:" not in res_build.stdout
+    plan_data = json.loads((out_dir / "chamfered_plan.json").read_text(encoding="utf-8"))
+    assert plan_data["config"]["min_face_inradius_mm"] == pytest.approx(3.0)
+    assert plan_data["mesh"]["min_face_inradius_mm"] >= 3.0
+    assert len(plan_data["mesh"]["faces"]) == 6
+
+    res_bad = runner.invoke(
+        app,
+        ["build", str(mesh_path), "--min-face-inradius", "-1.0", "--out", str(out_dir)],
+    )
+    assert res_bad.exit_code != 0

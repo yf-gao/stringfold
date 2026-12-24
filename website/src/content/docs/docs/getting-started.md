@@ -34,6 +34,12 @@ Check face count, convexity, and sizing before generating cut files:
 uv run stringfold inspect examples/icosahedron.obj --height-mm 100
 ```
 
+If `inspect` warns that the smallest face inradius is smaller than the hole edge margin (e.g. thin sliver bevels on organic or decimated meshes), add `--min-face-inradius 3.0` to prune them automatically:
+
+```bash
+uv run stringfold build model.obj --height-mm 100 --min-face-inradius 3.0 --preview --out out/
+```
+
 ## 4. Build cut files, threading guide & 3D preview
 
 ```bash

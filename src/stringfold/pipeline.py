@@ -84,6 +84,7 @@ def run_build(
         target_faces=cfg.target_faces,
         convex_hull=cfg.convex_hull,
         edge_margin_mm=cfg.edge_margin_mm,
+        min_face_inradius_mm=cfg.min_face_inradius_mm,
     )
 
     pieces = unfold_mesh(poly_mesh)

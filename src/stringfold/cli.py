@@ -49,9 +49,19 @@ def inspect(
     edge_margin: Annotated[
         float, typer.Option("--edge-margin", help="Hole edge margin for feasibility check (mm)")
     ] = 3.0,
+    min_face_inradius: Annotated[
+        float,
+        typer.Option(
+            "--min-face-inradius",
+            help="Prune/merge sliver faces smaller than this inradius (mm); 0 disables",
+        ),
+    ] = 0.0,
 ) -> None:
     """Inspect a 3D mesh and report convexity, face count, and fabrication readiness."""
     from stringfold.preprocess import inspect_mesh
+
+    if min_face_inradius < 0.0:
+        raise typer.BadParameter("min-face-inradius must be >= 0")
 
     diag = inspect_mesh(
         mesh_path,
@@ -59,6 +69,7 @@ def inspect(
         target_faces=target_faces,
         convex_hull=convex_hull,
         edge_margin_mm=edge_margin,
+        min_face_inradius_mm=min_face_inradius,
     )
     typer.echo(f"Mesh: {diag.source_path}")
     typer.echo(f"  Raw geometry      : {diag.raw_vertices} vertices, {diag.raw_faces} triangles")
@@ -97,6 +108,13 @@ def build(
     ] = None,
     convex_hull: Annotated[
         bool | None, typer.Option("--convex-hull/--no-convex-hull", help="Apply convex hull")
+    ] = None,
+    min_face_inradius: Annotated[
+        float | None,
+        typer.Option(
+            "--min-face-inradius",
+            help="Prune/merge sliver faces smaller than this inradius (mm); 0 disables",
+        ),
     ] = None,
     mode: Annotated[
         str | None, typer.Option("--mode", help="Routing mode: baseline or pullupstructs")
@@ -178,6 +196,10 @@ def build(
         cfg.target_faces = target_faces
     if convex_hull is not None:
         cfg.convex_hull = convex_hull
+    if min_face_inradius is not None:
+        if min_face_inradius < 0.0:
+            raise typer.BadParameter("min-face-inradius must be >= 0")
+        cfg.min_face_inradius_mm = min_face_inradius
     if mode is not None:
         if mode not in ("baseline", "pullupstructs"):
             raise typer.BadParameter("mode must be 'baseline' or 'pullupstructs'")

@@ -12,7 +12,8 @@ import networkx as nx
 import numpy as np
 import shapely
 import trimesh
-from scipy.spatial import cKDTree
+from scipy.optimize import linprog
+from scipy.spatial import HalfspaceIntersection, cKDTree
 from shapely.geometry import Polygon as ShapelyPolygon
 
 from stringfold.schema import MeshDiagnostics, PolyMesh
@@ -22,16 +23,40 @@ class MeshError(ValueError):
     """Raised when an input 3D mesh violates required manifold/watertight constraints."""
 
 
+def _geometry_only_trimesh(geom: trimesh.Trimesh) -> trimesh.Trimesh:
+    """Return a copy of a Trimesh stripped of textures/materials (avoids optional PIL)."""
+    return trimesh.Trimesh(
+        vertices=np.asarray(geom.vertices, dtype=float),
+        faces=np.asarray(geom.faces, dtype=int),
+        process=False,
+    )
+
+
 def load_trimesh(mesh_path: Path) -> trimesh.Trimesh:
-    """Load an OBJ, STL, or PLY file as a single Trimesh."""
-    loaded = trimesh.load(mesh_path, force="mesh")
+    """Load an OBJ, STL, or PLY file as a single geometry-only Trimesh."""
+    # Skip material/texture loading so OBJs with mtllib/usemtl never require Pillow (PIL).
+    loaded = trimesh.load(mesh_path, skip_materials=True)
     if isinstance(loaded, trimesh.Scene):
-        geoms = [g for g in loaded.geometry.values() if isinstance(g, trimesh.Trimesh)]
+        geoms: list[trimesh.Trimesh] = []
+        for node_name in loaded.graph.nodes_geometry:
+            transform, geom_name = loaded.graph[node_name]
+            geom = loaded.geometry.get(geom_name)
+            if isinstance(geom, trimesh.Trimesh) and len(geom.vertices) > 0 and len(geom.faces) > 0:
+                part = _geometry_only_trimesh(geom)
+                if transform is not None:
+                    part.apply_transform(transform)
+                geoms.append(part)
+        if not geoms:
+            geoms = [
+                _geometry_only_trimesh(g)
+                for g in loaded.geometry.values()
+                if isinstance(g, trimesh.Trimesh) and len(g.vertices) > 0 and len(g.faces) > 0
+            ]
         if not geoms:
             raise MeshError(f"No triangle mesh geometry found in '{mesh_path}'.")
-        mesh = trimesh.util.concatenate(geoms)
+        mesh = geoms[0] if len(geoms) == 1 else trimesh.util.concatenate(geoms)
     elif isinstance(loaded, trimesh.Trimesh):
-        mesh = loaded.copy()
+        mesh = _geometry_only_trimesh(loaded)
     else:
         raise MeshError(f"Unsupported mesh type loaded from '{mesh_path}': {type(loaded)}")
 
@@ -898,6 +923,445 @@ def _polygon_area_and_inradius(
     return area, inradius
 
 
+def _face_polygons_and_inradii(
+    mesh: trimesh.Trimesh,
+    angle_tol_deg: float = 0.5,
+) -> list[tuple[float, float, list[int], np.ndarray]]:
+    """Return (inradius_mm, area_mm2, vertex_loop, unit_normal) for each coplanar polygon face."""
+    raw_groups = _group_coplanar_triangles(mesh, angle_tol_deg=angle_tol_deg)
+    verts = np.asarray(mesh.vertices, dtype=float)
+    tri_areas_all = np.asarray(mesh.area_faces, dtype=float)
+    tri_normals_all = np.asarray(mesh.face_normals, dtype=float)
+
+    results: list[tuple[float, float, list[int], np.ndarray]] = []
+    for grp in raw_groups:
+        sub_groups: list[tuple[list[int], list[int]]] = []
+        try:
+            loop = _extract_polygon_loop(mesh, grp)
+            sub_groups.append((grp, loop))
+        except MeshError:
+            for fi in grp:
+                sub_groups.append(([fi], [int(v) for v in mesh.faces[fi]]))
+
+        for sub_grp, loop in sub_groups:
+            avg_n = np.sum(tri_normals_all[sub_grp] * tri_areas_all[sub_grp][:, None], axis=0)
+            norm_len = float(np.linalg.norm(avg_n))
+            if norm_len < 1e-12:
+                continue
+            unit_n = avg_n / norm_len
+            area, inradius = _polygon_area_and_inradius(verts[loop], unit_n)
+            results.append((inradius, area, loop, unit_n))
+    return results
+
+
+def _find_interior_point(halfspaces: np.ndarray, guess: np.ndarray) -> np.ndarray | None:
+    """Return a strictly interior point `x` with `max(A @ x + b) < -1e-6`, or None."""
+    if float(np.max(halfspaces[:, :3] @ guess + halfspaces[:, 3])) < -1e-6:
+        return guess
+    # Chebyshev center LP: maximize r subject to n_i . x + r <= d_i
+    n_hs = len(halfspaces)
+    c = np.array([0.0, 0.0, 0.0, -1.0], dtype=float)
+    a_ub = np.column_stack([halfspaces[:, :3], np.ones(n_hs, dtype=float)])
+    b_ub = -halfspaces[:, 3]
+    res = linprog(
+        c,
+        A_ub=a_ub,
+        b_ub=b_ub,
+        bounds=[(None, None), (None, None), (None, None), (0.0, None)],
+    )
+    if res.success and res.x is not None and float(res.x[3]) > 1e-6:
+        pt = np.asarray(res.x[:3], dtype=float)
+        if float(np.max(halfspaces[:, :3] @ pt + halfspaces[:, 3])) < -1e-6:
+            return pt
+    return None
+
+
+def _prune_slivers_convex(
+    mesh: trimesh.Trimesh,
+    min_inradius_mm: float,
+    angle_tol_deg: float = 0.5,
+    max_step_vol_err: float = 0.08,
+    max_total_vol_err: float = 0.15,
+) -> trimesh.Trimesh:
+    """Iteratively eliminate convex-hull sliver faces with inradius < min_inradius_mm.
+
+    For each sliver face, tries half-space deletion (extending adjacent faces to meet cleanly),
+    single-vertex deletion, and shortest-edge collapse, keeping the strictly convex, planar,
+    watertight candidate with minimal volume deviation.
+    """
+    if min_inradius_mm <= 0.0:
+        return mesh
+
+    cur = mesh.copy()
+    orig_vol = abs(float(cur.volume))
+    if orig_vol <= 1e-12:
+        return cur
+    orig_bounds = np.asarray(cur.bounds, dtype=float)
+    orig_diag = float(np.linalg.norm(orig_bounds[1] - orig_bounds[0]))
+    orig_max_ext = float(max(np.asarray(cur.extents, dtype=float)))
+
+    initial_info = _face_polygons_and_inradii(cur, angle_tol_deg=angle_tol_deg)
+    max_iters = max(64, len(initial_info) * 2)
+
+    for _ in range(max_iters):
+        finfo = _face_polygons_and_inradii(cur, angle_tol_deg=angle_tol_deg)
+        if len(finfo) <= 4:
+            break
+        indexed = sorted(enumerate(finfo), key=lambda item: item[1][0])
+        cur_min_inr = indexed[0][1][0]
+        if cur_min_inr >= min_inradius_mm:
+            break
+
+        cur_small_count = sum(1 for _, (inr, _, _, _) in indexed if inr < min_inradius_mm)
+        cur_face_count = len(finfo)
+        cur_vol = abs(float(cur.volume))
+        verts = np.asarray(cur.vertices, dtype=float)
+        centroid = verts.mean(axis=0)
+
+        # Build full H-rep once per step: n . x - d <= 0 -> [nx, ny, nz, -d]
+        hs_all = np.array(
+            [
+                [n[0], n[1], n[2], -float(np.dot(n, verts[loop[0]]))]
+                for _, _, loop, n in finfo
+            ],
+            dtype=float,
+        )
+
+        moved = False
+        for target_idx, (target_inr, _, target_loop, _) in indexed:
+            if target_inr >= min_inradius_mm:
+                break
+
+            candidates: list[trimesh.Trimesh] = []
+
+            # 1. Half-space deletion (drops sliver plane; adjacent faces extend to intersect)
+            if len(hs_all) > 4:
+                hs_sub = np.delete(hs_all, target_idx, axis=0)
+                interior_pt = _find_interior_point(hs_sub, centroid)
+                if interior_pt is not None:
+                    try:
+                        hi = HalfspaceIntersection(hs_sub, interior_pt)
+                        inter = np.asarray(hi.intersections, dtype=float)
+                        if len(inter) >= 4 and np.all(np.isfinite(inter)):
+                            margin = orig_diag * 0.25
+                            if np.all(inter >= orig_bounds[0] - margin) and np.all(
+                                inter <= orig_bounds[1] + margin
+                            ):
+                                cand = trimesh.convex.convex_hull(inter)
+                                trimesh.repair.fix_normals(cand)
+                                candidates.append(cand)
+                    except Exception:
+                        pass
+
+            # 2. Drop individual vertices of the sliver face and re-hull
+            unique_loop = list(dict.fromkeys(target_loop))
+            for vid in unique_loop:
+                if len(verts) - 1 < 4:
+                    continue
+                try:
+                    cand = trimesh.convex.convex_hull(np.delete(verts, vid, axis=0))
+                    trimesh.repair.fix_normals(cand)
+                    candidates.append(cand)
+                except Exception:
+                    continue
+
+            # 3. Collapse the shortest edge of the sliver face to its midpoint and re-hull
+            if len(unique_loop) >= 2 and len(verts) - 1 >= 4:
+                best_edge: tuple[int, int] | None = None
+                best_elen = float("inf")
+                n_loop = len(target_loop)
+                for k in range(n_loop):
+                    a, b = target_loop[k], target_loop[(k + 1) % n_loop]
+                    if a == b:
+                        continue
+                    el = float(np.linalg.norm(verts[b] - verts[a]))
+                    if el < best_elen:
+                        best_elen = el
+                        best_edge = (a, b)
+                if best_edge is not None:
+                    a, b = best_edge
+                    mid = 0.5 * (verts[a] + verts[b])
+                    pts = np.vstack([np.delete(verts, [a, b], axis=0), mid])
+                    try:
+                        cand = trimesh.convex.convex_hull(pts)
+                        trimesh.repair.fix_normals(cand)
+                        candidates.append(cand)
+                    except Exception:
+                        pass
+
+            best_choice: tuple[tuple[float, int, int, float], trimesh.Trimesh] | None = None
+            for cand in candidates:
+                if not cand.is_watertight or not cand.is_volume:
+                    continue
+                c_vol = abs(float(cand.volume))
+                if c_vol <= 1e-12:
+                    continue
+                if float(max(np.asarray(cand.extents, dtype=float))) > orig_max_ext * 1.15:
+                    continue
+                step_err = abs(c_vol - cur_vol) / max(cur_vol, 1e-6)
+                total_err = abs(c_vol - orig_vol) / max(orig_vol, 1e-6)
+                if step_err > max_step_vol_err or total_err > max_total_vol_err:
+                    continue
+
+                c_info = _face_polygons_and_inradii(cand, angle_tol_deg=angle_tol_deg)
+                if len(c_info) < 4:
+                    continue
+                c_min_inr = min(x[0] for x in c_info)
+                c_small_count = sum(1 for x in c_info if x[0] < min_inradius_mm)
+                c_face_count = len(c_info)
+
+                # Must make strict progress on inradius or sliver/face count without regressing
+                if c_min_inr < cur_min_inr - 1e-4:
+                    continue
+                makes_progress = (
+                    c_min_inr > cur_min_inr + 1e-4
+                    or c_small_count < cur_small_count
+                    or c_face_count < cur_face_count
+                )
+                if not makes_progress:
+                    continue
+
+                score = (round(step_err, 4), c_small_count, c_face_count, -c_min_inr)
+                if best_choice is None or score < best_choice[0]:
+                    best_choice = (score, cand)
+
+            if best_choice is not None:
+                cur = best_choice[1]
+                moved = True
+                break
+
+        if not moved:
+            break
+
+    return cur
+
+
+def _prune_slivers_general(
+    mesh: trimesh.Trimesh,
+    min_inradius_mm: float,
+    angle_tol_deg: float = 0.5,
+    max_step_vol_err: float = 0.08,
+    max_total_vol_err: float = 0.15,
+) -> trimesh.Trimesh:
+    """Iteratively eliminate sliver faces (inradius < min_inradius_mm) on a general manifold mesh.
+
+    Uses topology-preserving edge collapse (exact link condition + normal-inversion guard) and
+    nearly-coplanar diagonal edge flips for flat obtuse cap triangles.
+    """
+    if min_inradius_mm <= 0.0:
+        return mesh
+
+    cur = mesh.copy()
+    orig_vol = abs(float(cur.volume))
+    if orig_vol <= 1e-12:
+        return cur
+
+    initial_info = _face_polygons_and_inradii(cur, angle_tol_deg=angle_tol_deg)
+    best_mesh = cur.copy()
+    best_min_inr = min((x[0] for x in initial_info), default=0.0)
+    max_iters = max(64, len(initial_info) * 2)
+    cos_flip_tol = float(np.cos(np.radians(15.0)))
+
+    for _ in range(max_iters):
+        finfo = _face_polygons_and_inradii(cur, angle_tol_deg=angle_tol_deg)
+        if len(finfo) <= 4:
+            break
+        finfo.sort(key=lambda x: x[0])
+        cur_min_inr = finfo[0][0]
+        if cur_min_inr >= min_inradius_mm:
+            break
+
+        cur_small_count = sum(1 for x in finfo if x[0] < min_inradius_mm)
+        cur_face_count = len(finfo)
+        cur_vol = abs(float(cur.volume))
+
+        verts = np.asarray(cur.vertices, dtype=float)
+        faces = [list(map(int, f)) for f in cur.faces]
+        f_normals = np.asarray(cur.face_normals, dtype=float)
+        n_v = len(verts)
+
+        v_faces: list[set[int]] = [set() for _ in range(n_v)]
+        v_adj: list[set[int]] = [set() for _ in range(n_v)]
+        for fi, (a, b, c) in enumerate(faces):
+            v_faces[a].add(fi)
+            v_faces[b].add(fi)
+            v_faces[c].add(fi)
+            v_adj[a].update((b, c))
+            v_adj[b].update((a, c))
+            v_adj[c].update((a, b))
+
+        moved = False
+        for target_inr, _, target_loop, _ in finfo:
+            if target_inr >= min_inradius_mm:
+                break
+
+            # Collect unique boundary edges of this sliver polygon sorted by length
+            edge_map: dict[tuple[int, int], float] = {}
+            n_loop = len(target_loop)
+            for k in range(n_loop):
+                u = target_loop[k]
+                v = target_loop[(k + 1) % n_loop]
+                if u == v or v not in v_adj[u]:
+                    continue
+                ek = (min(u, v), max(u, v))
+                if ek not in edge_map:
+                    edge_map[ek] = float(np.linalg.norm(verts[v] - verts[u]))
+
+            sorted_edges = sorted(edge_map.items(), key=lambda kv: kv[1])
+            candidates: list[trimesh.Trimesh] = []
+
+            # 1. Manifold edge collapse along the polygon's edges
+            for (u, v), _ in sorted_edges:
+                common = v_adj[u] & v_adj[v]
+                if len(common) != 2 or any(len(v_adj[w]) <= 3 for w in common):
+                    continue
+                shared_fs = v_faces[u] & v_faces[v]
+                if len(shared_fs) != 2:
+                    continue
+                inc_fs = (v_faces[u] | v_faces[v]) - shared_fs
+
+                for pos in (0.5 * (verts[u] + verts[v]), verts[u], verts[v]):
+                    ok = True
+                    for fi in inc_fs:
+                        a, b, c = faces[fi]
+                        pa = pos if a in (u, v) else verts[a]
+                        pb = pos if b in (u, v) else verts[b]
+                        pc = pos if c in (u, v) else verts[c]
+                        nn = np.cross(pb - pa, pc - pa)
+                        nl = float(np.linalg.norm(nn))
+                        if nl < 1e-10 or float(np.dot(nn / nl, f_normals[fi])) < 0.2:
+                            ok = False
+                            break
+                    if not ok:
+                        continue
+
+                    new_v = verts.copy()
+                    new_v[u] = pos
+                    new_f: list[list[int]] = []
+                    for fi, f in enumerate(faces):
+                        if fi in shared_fs:
+                            continue
+                        nf = [u if x == v else x for x in f]
+                        if len(set(nf)) == 3:
+                            new_f.append(nf)
+                    if len(new_f) < 4:
+                        continue
+                    cand = trimesh.Trimesh(vertices=new_v, faces=new_f, process=True)
+                    cand.remove_unreferenced_vertices()
+                    trimesh.repair.fix_winding(cand)
+                    if cand.is_watertight:
+                        trimesh.repair.fix_inversion(cand)
+                    candidates.append(cand)
+
+            # 2. Diagonal edge flip for flat obtuse triangular slivers (flip longest edge)
+            if len(target_loop) == 3 and sorted_edges:
+                (u, v), _ = sorted_edges[-1]
+                shared_fs = list(v_faces[u] & v_faces[v])
+                if len(shared_fs) == 2:
+                    f0_idx, f1_idx = shared_fs
+                    if float(np.dot(f_normals[f0_idx], f_normals[f1_idx])) >= cos_flip_tol:
+                        f0 = faces[f0_idx]
+                        f1 = faces[f1_idx]
+                        # Orient so f0 has directed edge (u -> v) and opposite vertex opp0
+                        opp0_list = [x for x in f0 if x not in (u, v)]
+                        opp1_list = [x for x in f1 if x not in (u, v)]
+                        if len(opp0_list) == 1 and len(opp1_list) == 1:
+                            opp0, opp1 = opp0_list[0], opp1_list[0]
+                            if opp0 != opp1 and opp1 not in v_adj[opp0]:
+                                idx_u = f0.index(u)
+                                if f0[(idx_u + 1) % 3] == v:
+                                    # f0 = (u, v, opp0), f1 = (v, u, opp1)
+                                    t0 = [opp0, u, opp1]
+                                    t1 = [opp1, v, opp0]
+                                else:
+                                    # f0 = (v, u, opp0), f1 = (u, v, opp1)
+                                    t0 = [opp0, v, opp1]
+                                    t1 = [opp1, u, opp0]
+                                avg_n = f_normals[f0_idx] + f_normals[f1_idx]
+                                avg_nl = float(np.linalg.norm(avg_n))
+                                if avg_nl > 1e-12:
+                                    avg_n /= avg_nl
+                                    ok_flip = True
+                                    for tri in (t0, t1):
+                                        nn = np.cross(
+                                            verts[tri[1]] - verts[tri[0]],
+                                            verts[tri[2]] - verts[tri[0]],
+                                        )
+                                        nl = float(np.linalg.norm(nn))
+                                        if nl < 1e-10 or float(np.dot(nn / nl, avg_n)) < 0.5:
+                                            ok_flip = False
+                                            break
+                                    if ok_flip:
+                                        new_f = [
+                                            t0 if fi == f0_idx else (t1 if fi == f1_idx else f)
+                                            for fi, f in enumerate(faces)
+                                        ]
+                                        cand = trimesh.Trimesh(
+                                            vertices=verts.copy(), faces=new_f, process=True
+                                        )
+                                        trimesh.repair.fix_winding(cand)
+                                        if cand.is_watertight:
+                                            trimesh.repair.fix_inversion(cand)
+                                        candidates.append(cand)
+
+            best_choice: tuple[tuple[float, int, int, float], trimesh.Trimesh] | None = None
+            for cand in candidates:
+                try:
+                    _check_manifold_watertight(cand)
+                except MeshError:
+                    continue
+                c_vol = abs(float(cand.volume))
+                if c_vol <= 1e-12:
+                    continue
+                step_err = abs(c_vol - cur_vol) / max(cur_vol, 1e-6)
+                total_err = abs(c_vol - orig_vol) / max(orig_vol, 1e-6)
+                if step_err > max_step_vol_err or total_err > max_total_vol_err:
+                    continue
+
+                c_info = _face_polygons_and_inradii(cand, angle_tol_deg=angle_tol_deg)
+                if len(c_info) < 4:
+                    continue
+                c_min_inr = min(x[0] for x in c_info)
+                c_small_count = sum(1 for x in c_info if x[0] < min_inradius_mm)
+                c_face_count = len(c_info)
+
+                # Allow a temporary dip on a multi-vertex sliver strip (e.g. narrow quad -> tri)
+                # as long as triangle count strictly decreases; best_mesh guards against regression.
+                allow_strip_step = (
+                    len(target_loop) >= 4
+                    and len(cand.faces) < len(cur.faces)
+                    and c_min_inr >= cur_min_inr * 0.4
+                )
+                if c_min_inr < cur_min_inr - 1e-4 and not allow_strip_step:
+                    continue
+                makes_progress = (
+                    c_min_inr > cur_min_inr + 1e-4
+                    or c_small_count < cur_small_count
+                    or c_face_count < cur_face_count
+                    or allow_strip_step
+                )
+                if not makes_progress:
+                    continue
+
+                score = (round(step_err, 4), c_small_count, c_face_count, -c_min_inr)
+                if best_choice is None or score < best_choice[0]:
+                    best_choice = (score, cand)
+
+            if best_choice is not None:
+                cur = best_choice[1]
+                new_min_inr = -best_choice[0][3]
+                if new_min_inr >= best_min_inr - 1e-4:
+                    best_mesh = cur.copy()
+                    best_min_inr = new_min_inr
+                moved = True
+                break
+
+        if not moved:
+            break
+
+    return best_mesh
+
+
 def _build_polymesh(
     mesh: trimesh.Trimesh,
     scale_factor: float,
@@ -1002,7 +1466,8 @@ def _build_polymesh(
     if min_inradius < edge_margin_mm:
         warnings.append(
             f"Smallest face inradius is {min_inradius:.2f} mm (< edge_margin {edge_margin_mm:.2f} "
-            f"mm); consider increasing --height-mm or lowering --target-faces."
+            f"mm); consider increasing --height-mm, lowering --target-faces, "
+            f"or passing --min-face-inradius {edge_margin_mm:.1f}."
         )
 
     vertices_list = [(float(v[0]), float(v[1]), float(v[2])) for v in verts_np]
@@ -1027,9 +1492,13 @@ def preprocess_mesh(
     target_faces: int = 40,
     convex_hull: bool = True,
     edge_margin_mm: float = 3.0,
+    min_face_inradius_mm: float = 0.0,
     angle_tol_deg: float = 0.5,
 ) -> tuple[PolyMesh, MeshDiagnostics]:
     """Load, clean, simplify, scale, and merge coplanar facets of a 3D mesh."""
+    if min_face_inradius_mm < 0.0:
+        raise ValueError("min_face_inradius_mm must be >= 0.")
+
     raw = load_trimesh(mesh_path)
     raw_verts = len(raw.vertices)
     raw_faces = len(raw.faces)
@@ -1056,6 +1525,26 @@ def preprocess_mesh(
     scale_factor = float(height_mm) / ref_extent
     processed = processed.copy()
     processed.apply_scale(scale_factor)
+
+    # Optionally prune sliver faces with inradius < min_face_inradius_mm
+    if min_face_inradius_mm > 0.0:
+        pruner = _prune_slivers_convex if convex_hull else _prune_slivers_general
+        processed = pruner(
+            processed,
+            min_inradius_mm=min_face_inradius_mm,
+            angle_tol_deg=angle_tol_deg,
+        )
+        post_extent = float(max(np.asarray(processed.extents, dtype=float)))
+        if post_extent > 1e-12 and abs(post_extent - height_mm) / height_mm > 1e-4:
+            adj_scale = float(height_mm) / post_extent
+            processed.apply_scale(adj_scale)
+            scale_factor *= adj_scale
+            if adj_scale < 0.999:
+                processed = pruner(
+                    processed,
+                    min_inradius_mm=min_face_inradius_mm,
+                    angle_tol_deg=angle_tol_deg,
+                )
 
     # Place bottom at z=0, centered in X/Y
     bounds = processed.bounds
@@ -1099,6 +1588,7 @@ def inspect_mesh(
     target_faces: int = 40,
     convex_hull: bool = True,
     edge_margin_mm: float = 3.0,
+    min_face_inradius_mm: float = 0.0,
 ) -> MeshDiagnostics:
     """Return MeshDiagnostics for `stringfold inspect`."""
     _, diag = preprocess_mesh(
@@ -1107,5 +1597,6 @@ def inspect_mesh(
         target_faces=target_faces,
         convex_hull=convex_hull,
         edge_margin_mm=edge_margin_mm,
+        min_face_inradius_mm=min_face_inradius_mm,
     )
     return diag

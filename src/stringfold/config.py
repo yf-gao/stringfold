@@ -40,6 +40,7 @@ class BuildConfig:
     convex_hull: bool = True
     target_faces: int = 40
     height_mm: float = 100.0
+    min_face_inradius_mm: float = 0.0
 
     # Routing
     mode: Literal["baseline", "pullupstructs"] = "pullupstructs"

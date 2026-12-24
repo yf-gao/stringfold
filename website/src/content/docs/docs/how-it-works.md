@@ -10,6 +10,7 @@ description: Overview of the unfolding, PullupStructs routing, non-convex decomp
 - Loads `OBJ`, `STL`, or `PLY` meshes via `trimesh`.
 - Cleans topology, isolates the largest connected component, and scales the mesh to `--height-mm`.
 - Applies convexity-preserving simplification and merges coplanar triangles into clean polygonal faces.
+- Optionally prunes razor-thin sliver faces below `--min-face-inradius` (e.g., `--min-face-inradius 3.0`) via half-space / vertex pruning on convex hulls or topology-preserving edge collapse & diagonal flips on non-convex meshes, keeping every panel strictly planar and large enough for clean hole margins.
 
 ## 2. Non-Convex Decomposition & Overlap-Free Unfolding (`decompose` + `unfold`)
 

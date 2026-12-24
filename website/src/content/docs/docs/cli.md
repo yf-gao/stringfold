@@ -19,6 +19,7 @@ uv run stringfold inspect <mesh_path> [OPTIONS]
 | `--target-faces INT` | `40` | Approximate target polygonal face count after decimation |
 | `--convex-hull / --no-convex-hull` | `--convex-hull` | Compute convex hull or preserve concave geometry |
 | `--edge-margin FLOAT` | `3.0` | Hole-to-edge margin (mm) used for feasibility checks |
+| `--min-face-inradius FLOAT` | `0.0` | Prune/merge sliver faces smaller than this inradius (mm); `0` disables |
 
 ---
 
@@ -37,6 +38,7 @@ uv run stringfold build <mesh_path> [OPTIONS]
 | `--height-mm FLOAT` | Preset (`100.0`) | Target 3D height in mm |
 | `--target-faces INT` | Preset (`40`) | Approximate face count target |
 | `--convex-hull / --no-convex-hull` | `--convex-hull` | Apply convex hull or run non-convex decomposition |
+| `--min-face-inradius FLOAT` | `0.0` | Prune/merge sliver faces smaller than this inradius (mm); `0` disables |
 | `--mode TEXT` | `pullupstructs` | Routing mode: `pullupstructs` (Mode B) or `baseline` (Mode A) |
 | `--strings TEXT` | `auto` | Parallel pull loops: `auto` or positive integer (`1`, `2`, `3`, ...) |
 | `--cut-format TEXT` | `dxf` | Cut file format: `dxf`, `svg`, or `both` |
@@ -54,6 +56,12 @@ uv run stringfold build <mesh_path> [OPTIONS]
 | `--paint-guide / --no-paint-guide` | `--paint-guide` | Export 1:1 mirrored exterior paint/trace guide SVG |
 | `--preview / --no-preview` | `--no-preview` | Run physics simulation and export interactive 3D HTML preview |
 | `--page TEXT` | `a4` | Sheet size: `a4`, `letter`, `a3`, `50x70cm`, or `WxH` |
+
+> **Tip — Removing thin sliver faces:** If `inspect` or `build` warns that the smallest face inradius is below `--edge-margin` (for example, narrow bevels left after convex-hull decimation), pass `--min-face-inradius 3.0` to prune/merge slivers cleanly while keeping faces strictly planar:
+>
+> ```bash
+> uv run stringfold build model.obj --height-mm 100 --min-face-inradius 3.0 --preview --out out/
+> ```
 
 ---
 
